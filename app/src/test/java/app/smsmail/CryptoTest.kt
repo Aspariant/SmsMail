@@ -1,7 +1,9 @@
 package app.smsmail
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.GeneralSecurityException
 import javax.crypto.KeyGenerator
@@ -39,5 +41,38 @@ class CryptoTest {
         val blob = Crypto.encrypt(key, "secret".toByteArray())
         blob[blob.size - 1] = (blob[blob.size - 1].toInt() xor 1).toByte()
         Crypto.decrypt(key, blob)
+    }
+
+    /** Data saved by older versions used java.util.Base64; it must still decrypt, and vice versa. */
+    @Test
+    fun base64CompatibleWithOldFormat() {
+        val key = newKey()
+        for (len in 0..40) {
+            val text = "x".repeat(len) + "\u00e9"
+            val blob = Crypto.encrypt(key, text.toByteArray(Charsets.UTF_8))
+            val oldStyle = java.util.Base64.getEncoder().encodeToString(blob)
+            assertEquals(text, Crypto.decryptString(key, oldStyle))
+            val newStyle = Crypto.encryptString(key, text)
+            assertEquals(text, String(Crypto.decrypt(key, java.util.Base64.getDecoder().decode(newStyle)), Charsets.UTF_8))
+        }
+    }
+
+    @Test
+    fun ivIsTwelveBytes() {
+        val blob = Crypto.encrypt(newKey(), ByteArray(5))
+        assertEquals(12 + 5 + 16, blob.size)
+    }
+
+    @Test
+    fun randomIndexStaysInRangeAndCoversAll() {
+        val seen = BooleanArray(31)
+        repeat(5000) {
+            val i = Rand.index(31)
+            assertTrue(i in 0 until 31)
+            seen[i] = true
+        }
+        assertTrue(seen.all { it })
+        assertFalse(Rand.bytes(32).contentEquals(Rand.bytes(32)))
+        assertArrayEquals(ByteArray(0), Rand.bytes(0))
     }
 }

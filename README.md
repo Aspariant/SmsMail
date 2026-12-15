@@ -1,18 +1,21 @@
 # SmsMail
 
-**SmsMail** is a tool that allows you to receive your sms on email, why? i have 2 phones, my sim is in one and the other has no sim, i daily drive the one with no sim, and it is annoying to go search for the other phone whenever i need a verification code, and when it is in my bag i don't hear the calls usually. so with this tool i'll get all the notifications on my main phone without the hassle of searching for my phone.
-the tool is completely vibe coded, I am not a programmer and know barely anything about programming.
+**SmsMail** is a tool that allows you to receive your phone calls and SMS on your primary phone if your SIM is on a secondary Android phone. Why? Some countries block foreign IMEIs after a certain period of time, and it can be a hassle managing calls and SMS on a different phone.
 
 ---
 
-## Two ways to forward
+## Two Android phones (new)
 
-| | **Local network → iPhone Shortcut** (Recommended) | **Email** |
+If the phone you carry is also an Android, install SmsMail on both. The phone you carry then gets a **Messages** screen (read and reply to the SIM phone's texts) and a **Phone** screen: calls to the SIM ring on it, and you can answer, decline or dial out through the SIM. They work over the same Wi-Fi or the SIM phone's hotspot, and reconnect by themselves when the network changes. Android limits how apps reach call audio, so read the **Call audio** section first: [docs/PAIRED_ANDROID.md](docs/PAIRED_ANDROID.md).
+
+## Two ways to forward to an iPhone or a mailbox
+
+| | **iPhone** (Recommended) | **Email** |
 |---|---|---|
-| Speed | Instant (1–2 s) while the Shortcut runs | Depends on the mail server |
+| Speed | Instant push notifications (Bark) | Depends on the mail server |
 | Accounts / passwords | None | Gmail or iCloud app-specific password |
-| Where it works | Same Wi‑Fi, or iPhone on the Android phone's hotspot | Anywhere with internet |
-| Receiver | iPhone (Shortcuts app) | Any mailbox |
+| Where it works | Anywhere both phones have internet. The one-time setup needs the same Wi‑Fi or the Android phone's hotspot | Anywhere with internet |
+| Receiver | iPhone (the free [Bark](https://apps.apple.com/app/id1403753865) app; an iPhone Shortcut as backup) | Any mailbox |
 
 Pick the method in **Settings → Delivery method**. You can switch at any time; messages waiting in the queue go out through whichever method is selected.
 
@@ -20,45 +23,50 @@ Pick the method in **Settings → Delivery method**. You can switch at any time;
 
 ## Requirements
 
-- **Android:** Minimum API 29 (Android 10+)
-- **Permissions:** SMS and phone/call permissions granted in the app, plus battery optimization exemption for reliable background delivery
-- **LAN mode:** an iPhone with the Shortcuts app, on the same Wi‑Fi as the Android phone or on its hotspot
+- **Android:** Minimum API 16 (Android 4.1+)
+- **Permissions:** SMS and phone/call permissions granted in the app, plus battery optimization exemption for reliable background delivery (Android 6+; on Android 4.1–5.1 permissions are granted at install and there is no battery optimization to turn off)
+- **iPhone mode:** the free Bark app on the iPhone (or the Shortcuts app, as a backup), and internet on both phones for Bark. The setup needs both phones on the same Wi‑Fi, or the iPhone on the Android phone's hotspot
+- **Older phones (Android 4.1–5.1):** saved data is still encrypted, but the key is a private app file instead of living in the Android Keystore (which can't hold it on these versions). Email works over TLS 1.2; SmsMail bundles a few public root certificates that these old phones are missing, so iCloud and Gmail can still be verified. For Bark, Android 4.x lacks the TLS features Apple requires, so SmsMail brings its own TLS library (Conscrypt) for those connections.
 - **Email mode:** A Gmail or iCloud (`@icloud.com`) account with **2-Step Verification / Two-Factor Authentication** enabled and an **App-Specific Password** (your regular account password will not work)
 
 ---
 
-## Local network → iPhone Shortcut (Recommended)
+## iPhone (Recommended)
 
-The Android phone runs a small server on the local network (port `8765`). An iPhone Shortcut keeps asking it "anything new?". Each request waits up to 25 seconds and answers the moment an SMS or call comes in, so it behaves like a push. The Shortcut shows each message as an iOS notification.
+Texts and call alerts appear on the iPhone as notifications from **[Bark](https://github.com/Finb/Bark)**, a free, open-source notification app on the App Store. SmsMail acts as Bark's server: Bark registers the iPhone with the Android phone over Wi‑Fi once, and after that SmsMail sends each text or call straight to Apple's push service. Notifications arrive like any app's: on the lock screen, while the iPhone is on another network, and without anything left running. Their content is end-to-end encrypted (AES-256-GCM) with a key only SmsMail and Bark know.
 
-Both phones must be on the same Wi‑Fi, or the iPhone can join the Android phone's **hotspot**.
+Calls ring with Bark's 30-second call sound. If the call is answered, the ring notification is withdrawn; if not, it turns into a missed call. With **SIM Phone** set up, tapping the ring opens a Safari page that answers, declines and makes calls through the SIM, with two-way audio. No iOS app of our own is needed. SIM Phone takes a one-time certificate install; see [docs/IPHONE_CALLS.md](docs/IPHONE_CALLS.md), which also explains why it's a web page and not an app.
+
+The **iPhone Shortcut** still works as a backup. It fetches texts over Wi‑Fi from a small server on the Android phone (port `8765`), so it needs neither Bark nor internet. Bark gets the first try at every message; anything it can't push waits for the Shortcut.
 
 ### On the Android phone
 
-1. Open **SmsMail → Settings** and choose **Local network → iPhone Shortcut (Recommended)**.
+1. Open **SmsMail → Settings** and choose **iPhone (Recommended)**.
 2. Grant **SMS** (and **Call**, if you want call alerts) permission and turn on the **battery optimization exemption**.
-3. Tap **Save settings**. A persistent notification shows the address the server listens on.
+3. Tap **Save**. A persistent notification shows the address the server listens on.
 
 ### On the iPhone
 
-1. In **Settings** on the Android phone, scan the **QR code** with the iPhone camera. A setup page opens in Safari. Tap **Copy URL**.
-2. Tap **Get the SmsMail shortcut** on that page (or open [the SmsMail shortcut](https://www.icloud.com/shortcuts/ffa3ff1e25aa48df8899342de6cf1d65)) and tap **Add Shortcut**. When asked, paste the URL and type the exact name of the Wi‑Fi network (or hotspot) both phones use.
-3. iOS can't keep a shortcut running forever, so add automations that restart it (**Shortcuts → Automation → +**, each **Run Immediately**):
-   - **Wi‑Fi**: when joining that network or hotspot
-   - **App**: when you open apps you use often (Messages, WhatsApp, Safari…)
-   - **Charger**: when connected
+Put both phones on the same Wi‑Fi (or join the Android phone's hotspot), then in **Settings** on the Android phone scan the **QR code** with the iPhone camera. A setup page opens in Safari:
 
-   Starting it while it's already running is fine: the newest copy takes over and the old one stops.
+1. **Get Bark** from the App Store.
+2. Tap **Add SmsMail to Bark**. Allow notifications, and local network access if iOS asks.
+3. Tap **Copy key**. In Bark, open **Encryption Settings**, choose **AES256** and **GCM**, paste the key and tap **Done**.
+4. Tap **Send test notification**.
+5. Optional, for calls: section **2. Calls on this iPhone** on the same page.
+6. Optional backup: section **3. iPhone Shortcut**.
 
-More detail is in [docs/IPHONE_SHORTCUT.md](docs/IPHONE_SHORTCUT.md).
+More detail is in [docs/IPHONE_BARK.md](docs/IPHONE_BARK.md), [docs/IPHONE_CALLS.md](docs/IPHONE_CALLS.md) and [docs/IPHONE_SHORTCUT.md](docs/IPHONE_SHORTCUT.md).
 
 ### Good to know
 
-- **Nothing gets lost.** Messages stay encrypted on the Android phone until the iPhone confirms it received them. If iOS stops the Shortcut, they arrive the next time it runs. The worst case is a duplicate notification.
-- **Fixed IP:** on a shared Wi‑Fi, give the Android phone a DHCP reservation in your router so the URL doesn't change.
-- **Security:** local traffic is plain HTTP, protected by a random key in the URL. Only use it on a network you trust. Tap **New key** in Settings if the URL ever leaks.
+- **Internet:** Bark pushes go through Apple, so both phones need internet (mobile data is fine). Without it, messages wait on the Android phone; the Shortcut can still fetch them over Wi‑Fi, and Bark retries as soon as the internet is back.
+- **Offline iPhone:** while the iPhone is switched off or has no connection, Apple keeps only the latest notification for it, so earlier ones can be missed. The Android phone deletes a message once Apple accepts it.
+- **Nothing gets lost on the Android side.** Messages stay encrypted on the Android phone until Apple accepts the push or the Shortcut confirms it received them. The worst case is a duplicate notification.
+- **IP changes:** the Shortcut URL uses the phone's `.local` name, so a new IP address doesn't break it. If your network blocks that name lookup, the setup page falls back to the IP address. A DHCP reservation in the router then keeps the IP fixed.
+- **Security:** Bark notifications are encrypted before they leave the Android phone; Apple only sees ciphertext. SmsMail signs pushes with Bark's own push key, which Bark's developer publishes for self-hosted Bark servers (if it is ever replaced, pushes fail until SmsMail is updated, and the Shortcut keeps working). Shortcut traffic is plain HTTP, protected by a random key in the URL. SIM Phone (calls) uses HTTPS with a certificate the Android phone makes, and that certificate can only vouch for `.local` names and local addresses. Only use it on a network you trust. Tap **New access key** in Settings if the URL ever leaks.
 - SmsMail forwards SMS and normal phone calls to the SIM. WhatsApp and other internet calls are not detected.
-- Test from any browser on the same network: `http://<phone-ip>:8765/ping?key=<your key>` should return `{"ok":true,...}`.
+- Test from any browser on the same network: `http://smsmail-xxxx.local:8765/ping?key=<your key>` (or the phone's IP address) should return `{"ok":true,...}`.
 
 ---
 

@@ -4,7 +4,8 @@ import android.content.Context
 
 /**
  * Hands queued messages to iPhone Shortcut requests, one at a time, without
- * losing any of them.
+ * losing any of them. BarkPush claims messages through here too, so a
+ * message is only ever on its way through one of the two.
  *
  * Delivery is confirmed implicitly: the Shortcut runs in a loop, so when it
  * comes back for the next message, everything it was given before must have
@@ -99,6 +100,21 @@ object LanHub {
     fun sent(claim: Claim) = synchronized(lock) {
         inFlight -= claim.name
         awaitingAck[claim.name] = System.currentTimeMillis()
+    }
+
+    /**
+     * Bark wants to push [name]. True if nobody else has it: it is then hidden
+     * from the Shortcut until [pushFinished]. Works before the file exists, so
+     * a new message can be reserved for Bark before the Shortcut could see it.
+     */
+    fun claimForPush(name: String): Boolean = synchronized(lock) {
+        if (name in inFlight || name in awaitingAck) false else { inFlight += name; true }
+    }
+
+    /** Bark is done with [name]: pushed and deleted, or failed and now free for the Shortcut. */
+    fun pushFinished(name: String) = synchronized(lock) {
+        inFlight -= name
+        lock.notifyAll()
     }
 
     /** The reply could not be written; offer the message again. */

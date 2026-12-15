@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window colours before the screen draws (Material 3 scheme from seed #00677F).
+         The screens set the exact colours themselves; see Palette.kt. -->
+    <color name="md_background_light">#EAEFF1</color>
+    <color name="md_background_dark">#0F1416</color>
+    <color name="md_primary_light">#06677F</color>
+    <color name="md_primary_dark">#88D1EB</color>
+    <color name="md_highlight_light">#4D06677F</color>
+    <color name="md_highlight_dark">#4D88D1EB</color>
+</resources>

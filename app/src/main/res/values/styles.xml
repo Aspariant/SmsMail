@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 4.x. Screens build their own Material 3 components (Kit.kt), so the
+         theme only provides the window and text selection colours. -->
+    <style name="AppTheme" parent="@android:style/Theme.Holo.Light.NoActionBar">
+        <item name="android:windowBackground">@color/md_background_light</item>
+        <item name="android:textColorHighlight">@color/md_highlight_light</item>
+    </style>
+
+    <style name="AppTheme.Dark" parent="@android:style/Theme.Holo.NoActionBar">
+        <item name="android:windowBackground">@color/md_background_dark</item>
+        <item name="android:textColorHighlight">@color/md_highlight_dark</item>
+    </style>
+</resources>

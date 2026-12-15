@@ -20,22 +20,32 @@ import java.util.concurrent.TimeUnit
  * WorkManager only ever sees the file NAME, because its own database is plain
  * SQLite and anything placed in a Work's input data would sit there unencrypted.
  *
- * The same queue feeds both delivery methods:
+ * The same queue feeds every delivery method:
  *  - Email: one WorkManager job per file (SendWorker).
- *  - LAN: the iPhone Shortcut pulls files from LanServer, oldest first.
+ *  - LAN: Bark push notifications (BarkPush) when an iPhone has registered,
+ *    and the iPhone Shortcut, which pulls files from LanServer, oldest first.
  * A file is deleted only once its message has been delivered.
  */
 object Queue {
     const val KEY_FILE = "file"
     private const val EMAIL_WORK_TAG = "email"
 
-    /** One queued SMS or call alert. */
+    /** One queued SMS or call alert. For a call, [text] is the caller's contact name, or empty. */
     data class Item(val kind: String, val number: String, val time: Long, val text: String) {
         val isCall get() = kind == "CALL"
 
-        /** Short notification title, e.g. "SMS from +966…" or "Incoming call: +966…". */
-        fun title(): String =
-            if (isCall) "Incoming call: ${number.ifBlank { "Unknown" }}" else "SMS from $number"
+        /** Saved contact name of the caller, if there is one. */
+        val callerName: String? get() = if (isCall) text.trim().ifEmpty { null } else null
+
+        /**
+         * Short notification title, e.g. "SMS from +966…", "Incoming call: +966…"
+         * or, for a saved contact, "Incoming call from Ahmed (+966…)".
+         */
+        fun title(): String = when {
+            !isCall -> "SMS from $number"
+            callerName != null -> "Incoming call from $callerName ($number)"
+            else -> "Incoming call: ${number.ifBlank { "Unknown" }}"
+        }
 
         /** Notification body: the SMS text, or the time the call came in. */
         fun body(): String =
@@ -56,10 +66,15 @@ object Queue {
         val payload = "$kind\n$number\n$timeMillis\n$text".toByteArray(Charsets.UTF_8)
         val name = "%013d-%s.enc".format(System.currentTimeMillis(), UUID.randomUUID())
         val tmp = File(dir(ctx), "$name.tmp")
-        tmp.writeBytes(Crypto.encrypt(KeyStoreKey.get(), payload))
+        tmp.writeBytes(Crypto.encrypt(KeyStoreKey.get(ctx), payload))
+        // Bark gets the first try: reserve the message before the Shortcut can see it.
+        val bark = BarkPush.reserve(ctx, name)
         // Rename so a half-written file is never picked up as a message.
-        check(tmp.renameTo(File(dir(ctx), name))) { "rename failed" }
-        dispatch(ctx, name)
+        if (!tmp.renameTo(File(dir(ctx), name))) {
+            if (bark) LanHub.pushFinished(name)
+            error("rename failed")
+        }
+        dispatch(ctx, name, bark)
     }
 
     /**
@@ -71,7 +86,7 @@ object Queue {
         val f = file(ctx, name)
         if (!f.exists()) return null
         val parts = try {
-            String(Crypto.decrypt(KeyStoreKey.get(), f.readBytes()), Charsets.UTF_8).split("\n")
+            String(Crypto.decrypt(KeyStoreKey.get(ctx), f.readBytes()), Charsets.UTF_8).split("\n")
         } catch (e: Exception) {
             return null
         }
@@ -90,13 +105,20 @@ object Queue {
         file(ctx, name).delete()
     }
 
-    /** Hands a new message to whichever delivery method is selected. */
-    private fun dispatch(ctx: Context, name: String) {
-        if (Store(ctx).isLan()) {
-            LanService.start(ctx)
-            LanHub.signal()
-        } else {
-            enqueueEmail(ctx, name)
+    /** Hands a new message to whichever delivery method is selected. [bark]: BarkPush has reserved it. */
+    private fun dispatch(ctx: Context, name: String, bark: Boolean) {
+        val store = Store(ctx)
+        when {
+            store.isReceiver() -> Unit // no SIM: nothing to forward
+            store.isPairSender() -> {
+                PairService.start(ctx)
+                SenderHub.pushQueue(ctx)
+            }
+            store.isLan() -> {
+                LanService.start(ctx)
+                if (bark) BarkPush.send(ctx, name) else LanHub.signal()
+            }
+            else -> enqueueEmail(ctx, name)
         }
     }
 
@@ -105,14 +127,24 @@ object Queue {
      * (after saving settings, on boot, or from "Retry queued messages").
      */
     fun resume(ctx: Context) {
-        if (Store(ctx).isLan()) {
-            // Email jobs that are still scheduled would just exit; drop them.
-            WorkManager.getInstance(ctx.applicationContext).cancelAllWorkByTag(EMAIL_WORK_TAG)
-            LanService.start(ctx)
-            LanHub.signal()
-        } else {
-            LanService.stop(ctx)
-            names(ctx).forEach { enqueueEmail(ctx, it) }
+        val store = Store(ctx)
+        val usesPairService = store.isReceiver() || store.isPairSender()
+        if (!store.isLan()) LanService.stop(ctx)
+        if (!usesPairService) PairService.stop(ctx)
+        when {
+            usesPairService -> {
+                // Email jobs that are still scheduled would just exit; drop them.
+                WorkManager.getInstance(ctx.applicationContext).cancelAllWorkByTag(EMAIL_WORK_TAG)
+                PairService.start(ctx)
+                if (!store.isReceiver()) SenderHub.pushQueue(ctx)
+            }
+            store.isLan() -> {
+                WorkManager.getInstance(ctx.applicationContext).cancelAllWorkByTag(EMAIL_WORK_TAG)
+                LanService.start(ctx)
+                LanHub.signal()
+                BarkPush.flush(ctx)
+            }
+            else -> names(ctx).forEach { enqueueEmail(ctx, it) }
         }
     }
 
