@@ -19,7 +19,7 @@ class SendWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         val store = Store(applicationContext)
         // LAN mode was selected after this job was scheduled: leave the file for
         // the iPhone to pick up.
-        if (store.isLan()) return Result.success()
+        if (store.isLan() || store.isPairSender() || store.isReceiver()) return Result.success()
 
         val cfg = store.config()
         if (cfg == null) {
@@ -43,10 +43,12 @@ class SendWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
             val timeOnly = SimpleDateFormat("HH:mm", Locale.getDefault()).format(dateObj)
             val dateTimeShort = SimpleDateFormat("HH:mm, dd/MM/yyyy", Locale.getDefault()).format(dateObj)
             val caller = number.ifBlank { "Unknown" }
+            val name = item.callerName
 
-            val callSubject = "Incoming Call: $caller"
+            val callSubject = if (name != null) "Incoming call from $name ($caller)" else "Incoming Call: $caller"
             val callBody = buildString {
                 appendLine("Incoming Call:")
+                if (name != null) appendLine("Contact: $name")
                 appendLine("Number: $caller")
                 appendLine("Date and time: $dateTimeShort")
                 appendLine()
@@ -61,7 +63,7 @@ class SendWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         }
 
         return try {
-            Mailer.send(cfg, subject, body)
+            Mailer.send(applicationContext, cfg, subject, body)
             file.delete()
             store.success()
             Result.success()

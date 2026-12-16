@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ (Material You): window and control colours from the wallpaper. -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/system_neutral1_50</item>
+        <item name="android:colorPrimary">@android:color/system_accent1_600</item>
+        <item name="android:colorPrimaryDark">@android:color/system_neutral1_50</item>
+        <item name="android:colorAccent">@android:color/system_accent1_600</item>
+        <item name="android:colorControlActivated">@android:color/system_accent1_600</item>
+        <item name="android:textColorHighlight">@android:color/system_accent1_200</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <style name="AppTheme.Dark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/system_neutral1_900</item>
+        <item name="android:colorPrimary">@android:color/system_accent1_200</item>
+        <item name="android:colorPrimaryDark">@android:color/system_neutral1_900</item>
+        <item name="android:colorAccent">@android:color/system_accent1_200</item>
+        <item name="android:colorControlActivated">@android:color/system_accent1_200</item>
+        <item name="android:textColorHighlight">@android:color/system_accent1_700</item>
+    </style>
+</resources>

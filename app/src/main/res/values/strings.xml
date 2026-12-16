@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">SmsMail</string>
+    <string name="bridge_accessibility_description">Lets SmsMail carry the audio of a phone call to your other phone. While a call is relayed it turns on the speaker by pressing the Speaker button of the call screen; it reads nothing else. Only needed on the phone with the SIM.</string>
 </resources>

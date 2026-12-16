@@ -1,0 +1,117 @@
+package app.smsmail
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.annotation.TargetApi
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.telecom.TelecomManager
+import android.telephony.TelephonyManager
+
+/**
+ * Controls the SIM phone's real (cellular) calls on behalf of the receiver.
+ *
+ *  - Answer: Android 8+ (ANSWER_PHONE_CALLS).
+ *  - Hang up / decline: Android 9+ (ANSWER_PHONE_CALLS); older versions use a
+ *    hidden telephony method that works on most phones.
+ *  - Place a call: every version (CALL_PHONE).
+ * Each returns null on success or a short reason it could not.
+ */
+object CallControl {
+
+    fun canAnswer(ctx: Context) = Build.VERSION.SDK_INT >= 26 &&
+        Compat.hasPermission(ctx, Manifest.permission.ANSWER_PHONE_CALLS)
+
+    fun canDial(ctx: Context) = Compat.hasPermission(ctx, Manifest.permission.CALL_PHONE)
+
+    fun answer(ctx: Context): String? {
+        if (Build.VERSION.SDK_INT < 26) return "Answering remotely needs Android 8 or newer on the SIM phone"
+        if (!canAnswer(ctx)) return "The SIM phone has no permission to answer calls"
+        return try {
+            Telecom26.answer(ctx); null
+        } catch (e: Exception) {
+            "Could not answer: ${e.javaClass.simpleName}"
+        }
+    }
+
+    // The reflection below only runs on Android 8.1 and older, where it is allowed.
+    @SuppressLint("SoonBlockedPrivateApi", "DiscouragedPrivateApi")
+    fun hangUp(ctx: Context): String? {
+        if (Build.VERSION.SDK_INT >= 28) {
+            if (!Compat.hasPermission(ctx, Manifest.permission.ANSWER_PHONE_CALLS)) {
+                return "The SIM phone has no permission to end calls"
+            }
+            return try {
+                if (Telecom28.end(ctx)) null else "No call to end"
+            } catch (e: Exception) {
+                "Could not hang up: ${e.javaClass.simpleName}"
+            }
+        }
+        return try {
+            // Android 4.1–8.1: ITelephony.endCall(), hidden but present on almost every phone.
+            val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+            val getIt = tm.javaClass.getDeclaredMethod("getITelephony").apply { isAccessible = true }
+            val it = getIt.invoke(tm) ?: return "Phone service unavailable"
+            it.javaClass.getMethod("endCall").invoke(it)
+            null
+        } catch (e: Exception) {
+            "This phone doesn't allow ending calls from an app"
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun dial(ctx: Context, number: String): String? {
+        if (!canDial(ctx)) return "The SIM phone has no permission to make calls"
+        val clean = number.filter { it.isDigit() || it in "+*#," }
+        if (clean.isEmpty()) return "Empty number"
+        return try {
+            if (Build.VERSION.SDK_INT >= 23) {
+                // No activity needed, so this also works while the SIM phone is locked in a bag.
+                Telecom23.place(ctx, clean)
+            } else {
+                ctx.startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", clean, null))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            null
+        } catch (e: Exception) {
+            "Could not place the call: ${e.javaClass.simpleName}"
+        }
+    }
+
+    /** Best effort: turn the SIM phone's speaker on/off for the current call. */
+    @Suppress("DEPRECATION")
+    fun speaker(ctx: Context, on: Boolean) {
+        try {
+            (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isSpeakerphoneOn = on
+        } catch (_: Exception) { }
+    }
+
+    @TargetApi(23)
+    private object Telecom23 {
+        @SuppressLint("MissingPermission")
+        fun place(ctx: Context, number: String) {
+            val tm = ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+            tm.placeCall(Uri.fromParts("tel", number, null), Bundle())
+        }
+    }
+
+    @TargetApi(26)
+    private object Telecom26 {
+        @SuppressLint("MissingPermission")
+        fun answer(ctx: Context) {
+            (ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).acceptRingingCall()
+        }
+    }
+
+    @TargetApi(28)
+    private object Telecom28 {
+        @Suppress("DEPRECATION")
+        @SuppressLint("MissingPermission")
+        fun end(ctx: Context): Boolean =
+            (ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).endCall()
+    }
+}

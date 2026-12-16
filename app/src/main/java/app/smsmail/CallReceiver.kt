@@ -21,11 +21,38 @@ class CallReceiver : BroadcastReceiver() {
                 null
             }
 
+            val appContext = context.applicationContext
+            val store = Store(appContext)
+
+            // Paired with another Android: relay every state change (ring, answered, ended).
+            if (store.isPairSender() && state != null) {
+                val hasLog = Compat.hasPermission(appContext, android.Manifest.permission.READ_CALL_LOG)
+                @Suppress("DEPRECATION")
+                val num = try { intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) } catch (_: Exception) { null }
+                // With call-log permission, RINGING comes twice; the first copy has no number yet.
+                @Suppress("DEPRECATION")
+                if (state == TelephonyManager.EXTRA_STATE_RINGING && hasLog &&
+                    !intent.hasExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)) return
+                PairService.start(appContext)
+                SimCalls.onPhoneState(appContext, state, num)
+                return
+            }
+
+            // iPhone mode: the iPhone's phone page can ring, answer and talk too.
+            // The Shortcut still gets its call alert below.
+            if (store.isLan() && state != null) {
+                val hasLog = Compat.hasPermission(appContext, android.Manifest.permission.READ_CALL_LOG)
+                @Suppress("DEPRECATION")
+                val num = try { intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) } catch (_: Exception) { null }
+                @Suppress("DEPRECATION")
+                val numberPending = state == TelephonyManager.EXTRA_STATE_RINGING && hasLog &&
+                    !intent.hasExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+                if (!numberPending) SimCalls.onPhoneState(appContext, state, num)
+            }
+
             // Only process when the phone is ringing
             if (state != TelephonyManager.EXTRA_STATE_RINGING) return
 
-            val appContext = context.applicationContext
-            val store = Store(appContext)
             if (!store.isCallAlertsEnabled()) return
 
             @Suppress("DEPRECATION")
@@ -37,8 +64,7 @@ class CallReceiver : BroadcastReceiver() {
 
             // With call-log permission Android sends RINGING twice: first without the
             // number extra, then with it ("" for hidden numbers). Wait for the second.
-            val hasCallLog = appContext.checkSelfPermission(android.Manifest.permission.READ_CALL_LOG) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
+            val hasCallLog = Compat.hasPermission(appContext, android.Manifest.permission.READ_CALL_LOG)
             @Suppress("DEPRECATION")
             if (hasCallLog && !intent.hasExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)) return
 
@@ -62,7 +88,9 @@ class CallReceiver : BroadcastReceiver() {
             val pending = goAsync()
             Thread {
                 try {
-                    Queue.add(appContext, "CALL", callerNumber, now, "")
+                    // The text field of a call alert holds the contact name (empty if not saved).
+                    val name = Contacts.nameFor(appContext, callerNumber) ?: ""
+                    Queue.add(appContext, "CALL", callerNumber, now, name)
                 } catch (e: Exception) {
                     store.fail("Could not queue a call alert: ${e.javaClass.simpleName}")
                 } finally {

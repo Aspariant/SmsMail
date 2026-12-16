@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-title" content="SIM Phone">
+<meta name="color-scheme" content="light dark">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>SIM Phone</title>
+<style>
+:root{--bg:#fff;--fg:#111;--dim:#6b6b70;--key:#e9e9ee;--keyon:#c9c9d0;--line:#ddd;--green:#34c759;--red:#ff3b30;--amber:#ff9f0a}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#f2f2f7;--dim:#98989f;--key:#2c2c2e;--keyon:#48484a;--line:#333}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:17px/1.35 -apple-system,system-ui,sans-serif}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+[hidden]{display:none!important}
+#bar{display:flex;align-items:center;gap:8px;padding:10px 0;font-size:14px;color:var(--dim)}
+#dot{width:9px;height:9px;border-radius:50%;background:var(--amber);flex:none}
+#dot.ok{background:var(--green)}#dot.down{background:var(--red)}
+main{flex:1;display:flex;flex-direction:column;justify-content:center;max-width:380px;width:100%;margin:0 auto}
+#num{width:100%;border:0;background:none;color:var(--fg);font-size:34px;text-align:center;padding:8px 0;outline:none;min-height:56px}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 22px;justify-items:center;margin:10px 0 18px}
+.k{width:78px;height:78px;border-radius:50%;background:var(--key);display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:32px;line-height:1}
+.k small{font-size:10px;letter-spacing:2px;color:var(--dim);margin-top:2px;min-height:12px}
+.k:active,.k.on{background:var(--keyon)}
+.row{display:grid;grid-template-columns:repeat(3,1fr);justify-items:center;align-items:center}
+.round{width:78px;height:78px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff}
+.round svg{width:34px;height:34px;fill:#fff}
+.green{background:var(--green)}.red{background:var(--red)}
+.round:active{filter:brightness(.85)}
+#del{font-size:26px;color:var(--dim);width:78px;height:78px}
+.info{font-size:14px;color:var(--dim);text-align:center;margin:14px 0 0}
+.warn{color:var(--red)}
+#callscreen{text-align:center}
+#who{font-size:32px;font-weight:600;margin-top:20px;word-break:break-word}
+#sub{color:var(--dim);margin-top:4px;min-height:22px}
+#state{margin-top:10px;font-size:18px;color:var(--dim);font-variant-numeric:tabular-nums}
+#msg{margin:10px 0;min-height:22px;font-size:15px}
+.actions{display:flex;justify-content:space-around;margin:26px 0}
+.tool{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px;color:var(--dim)}
+.tool .k{font-size:22px}
+#unlock{position:fixed;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));background:var(--amber);color:#000;border-radius:14px;padding:14px;text-align:center;font-weight:600}
+label.keep{display:flex;gap:8px;justify-content:center;align-items:center;font-size:14px;color:var(--dim);margin-top:10px}
+</style>
+</head>
+<body>
+<div id="bar"><span id="dot"></span><span id="conn">Connecting to your SIM phone…</span></div>
+<main>
+  <section id="dialer">
+    <input id="num" type="tel" inputmode="tel" autocomplete="tel" placeholder="Enter a number" aria-label="Phone number">
+    <div class="pad" id="pad"></div>
+    <div class="row">
+      <span></span>
+      <button id="call" class="round green" aria-label="Call"><svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg></button>
+      <button id="del" aria-label="Delete">⌫</button>
+    </div>
+    <p class="info" id="info"></p>
+    <label class="keep"><input type="checkbox" id="keep"> Keep the screen on, so calls ring here</label>
+  </section>
+
+  <section id="callscreen" hidden>
+    <div id="who"></div>
+    <div id="sub"></div>
+    <div id="state"></div>
+    <div id="msg"></div>
+    <div class="actions" id="incall" hidden>
+      <div class="tool"><button class="k" id="mute" aria-label="Mute">🎙</button>mute</div>
+      <div class="tool"><button class="k" id="kp" aria-label="Keypad">⌗</button>keypad</div>
+    </div>
+    <div class="pad" id="dtmf" hidden></div>
+    <div class="actions" id="ringbtns">
+      <button class="round red" id="decline" aria-label="Decline"><svg viewBox="0 0 24 24" style="transform:rotate(135deg)"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg></button>
+      <button class="round green" id="answer" aria-label="Answer"><svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg></button>
+    </div>
+    <div class="actions"><button class="round red" id="hang" aria-label="End call"><svg viewBox="0 0 24 24" style="transform:rotate(135deg)"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg></button></div>
+  </section>
+</main>
+<div id="unlock" hidden>Tap anywhere to turn on ringing</div>
+
+<script>
+(function () {
+  'use strict';
+  // Same messages as the paired Android phone uses (see SimCalls.kt); audio is
+  // 16 kHz mono 16-bit PCM in 20 ms binary frames.
+  var KEY = new URLSearchParams(location.search).get('key') || localStorage.getItem('smsmail-key') || '';
+  if (KEY) localStorage.setItem('smsmail-key', KEY);
+  var RATE = 16000, FRAME = 320;
+  var ws = null, wsOpen = false, lastMsg = 0, backoff = 1000, retryTimer = null, lostTimer = null;
+  var status = {};
+  var call = blank();
+  var actx = null, playNode = null, micNode = null, micStream = null, workletReady = null;
+  var muted = false, inject = [], ringTimer = null, endTimer = null, wakeLock = null, titleTimer = null;
+
+  function el(id) { return document.getElementById(id); }
+  function blank() { return { state: 'idle', number: '', name: '', you: false, msg: '', startedAt: 0, answering: false }; }
+  function send(o) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; } return false; }
+
+  // ---------- connection ----------
+  function connect() {
+    if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+    clearTimeout(retryTimer);
+    setConn('connecting');
+    try {
+      ws = new WebSocket((location.protocol === 'http:' ? 'ws://' : 'wss://') + location.host + '/ws?key=' + encodeURIComponent(KEY));
+    } catch (e) { retry(); return; }
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = function () {
+      wsOpen = true; backoff = 1000; lastMsg = Date.now(); setConn('ok');
+      clearTimeout(lostTimer); lostTimer = null;
+      // The SIM phone resends the call state; until then, stop saying "Reconnecting".
+      if (call.msg === 'Reconnecting\u2026') { call.msg = ''; render(); }
+    };
+    ws.onmessage = function (e) {
+      lastMsg = Date.now();
+      if (typeof e.data === 'string') { try { onJson(JSON.parse(e.data)); } catch (x) {} }
+      else onAudio(e.data);
+    };
+    ws.onclose = function () {
+      wsOpen = false; setConn('down');
+      // Started once per outage: failed reconnect attempts must not restart it.
+      if (inCall() && !lostTimer) {
+        call.msg = 'Reconnecting\u2026'; render();
+        lostTimer = setTimeout(function () {
+          lostTimer = null;
+          if (!wsOpen) end(call.state === 'active' ? 'Lost the connection. The call continues on the SIM phone.'
+            : 'Lost the connection to the SIM phone');
+        }, 10000);
+      }
+      retry();
+    };
+  }
+  function retry() {
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connect, backoff);
+    backoff = Math.min(backoff * 2, 8000);
+  }
+  setInterval(function () {
+    if (ws && ws.readyState === 1) {
+      send({ t: 'ping' });
+      if (Date.now() - lastMsg > 30000) ws.close();
+    }
+  }, 10000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) { connect(); updateUnlock(); }
+  });
+
+  function setConn(s) {
+    el('dot').className = s;
+    el('conn').textContent = s === 'ok' ? 'Connected to your SIM phone'
+      : s === 'down' ? 'Can’t reach your SIM phone. Same Wi-Fi or its hotspot?'
+      : 'Connecting to your SIM phone…';
+  }
+
+  // ---------- messages ----------
+  function onJson(m) {
+    if (m.t === 'status') {
+      status = m; showInfo();
+      // The call ended while this page was offline.
+      if (m.call === 'idle' && (call.state === 'active' || call.state === 'ringing')) end('Call ended');
+    }
+    else if (m.t === 'call') onCall(m);
+    else if (m.t === 'callError') {
+      if (call.state === 'dialing') end(m.message);
+      else { call.msg = m.message; render(); }
+    }
+  }
+
+  function onCall(m) {
+    var s = m.state;
+    if (s === 'ringing') {
+      if (call.state === 'ringing') { call.number = m.number; call.name = m.name; render(); return; }
+      if (call.state !== 'idle' && call.state !== 'ended') return;
+      reset();
+      call.state = 'ringing'; call.number = m.number; call.name = m.name;
+      startRing();
+    } else if (s === 'active') {
+      stopRing();
+      if (call.state !== 'active') {
+        call.state = 'active'; call.startedAt = Date.now();
+        call.number = m.number; call.name = m.name;
+      }
+      call.you = !!m.you;
+      call.msg = m.audio === 'none' ? 'The SIM phone can’t relay audio: talk on the SIM phone'
+        : (call.you ? '' : 'Connected on another screen');
+      if (call.you && m.audio !== 'none') startTalk(); else stopTalk();
+    } else if (s === 'elsewhere') {
+      end(call.state === 'active' ? 'The call continues on the SIM phone' : 'Answered on the SIM phone');
+    } else if (s === 'missed') {
+      end(call.state === 'ringing' ? 'Missed call' : 'Call ended');
+    } else if (s === 'ended') {
+      end('Call ended');
+    }
+    render();
+  }
+
+  // ---------- user actions ----------
+  function answer() {
+    if (call.state !== 'ringing' || call.answering) return;
+    call.answering = true; call.msg = 'Connecting…';
+    stopRing();
+    if (!send({ t: 'answer' })) { end('Not connected to the SIM phone'); return; }
+    if (status.audio !== 'none') prepareMic(); // in the tap, so iOS shows the microphone prompt
+    render();
+  }
+  function decline() {
+    if (call.state !== 'ringing') return;
+    send({ t: 'decline' });
+    end('Declined');
+  }
+  function hangup() {
+    if (!inCall()) return;
+    send({ t: 'hangup' });
+    end('Call ended');
+  }
+  function dial() {
+    var n = el('num').value.replace(/[^0-9+*#,]/g, '');
+    if (!n) return info('Enter a number', true);
+    if (!wsOpen) return info('Not connected to your SIM phone', true);
+    if (status.canDial === false) return info('The SIM phone needs the Phone permission to make calls', true);
+    if (inCall()) return;
+    unlock();
+    reset();
+    call.state = 'dialing'; call.number = n; call.msg = 'Calling through your SIM phone…';
+    send({ t: 'dial', number: n });
+    if (status.audio !== 'none') prepareMic();
+    requestWake();
+    render();
+  }
+  function inCall() { return call.state === 'ringing' || call.state === 'dialing' || call.state === 'active'; }
+
+  function end(reason) {
+    if (call.state === 'idle' || call.state === 'ended') return;
+    stopRing(); stopTalk(); releaseWake();
+    call.state = 'ended'; call.msg = reason || 'Call ended';
+    render();
+    clearTimeout(endTimer);
+    endTimer = setTimeout(function () { if (call.state === 'ended') { reset(); render(); } }, 2500);
+  }
+  function reset() {
+    clearTimeout(endTimer);
+    call = blank(); muted = false; inject = [];
+    el('dtmf').hidden = true;
+  }
+
+  // ---------- audio ----------
+  function ensureCtx() {
+    if (!actx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      actx = new AC();
+      actx.onstatechange = updateUnlock;
+    }
+    return actx;
+  }
+  // iOS only lets a page make sound after a tap.
+  function unlock() {
+    var c = ensureCtx();
+    if (!c) return;
+    c.resume().then(function () {
+      var b = c.createBuffer(1, 1, 22050), s = c.createBufferSource();
+      s.buffer = b; s.connect(c.destination); s.start(0);
+      updateUnlock();
+      loadWorklet();
+      if (call.state === 'ringing' && !call.answering) ringOnce();
+    }).catch(function () {});
+  }
+  function updateUnlock() {
+    el('unlock').hidden = !!(actx && actx.state === 'running');
+  }
+  document.addEventListener('touchend', unlock, { passive: true });
+  document.addEventListener('click', unlock);
+
+  function loadWorklet() {
+    var c = ensureCtx();
+    if (!c || !c.audioWorklet) return Promise.reject(new Error('no AudioWorklet'));
+    if (!workletReady) {
+      workletReady = c.audioWorklet.addModule('/worklet.js').then(function () {
+        playNode = new AudioWorkletNode(c, 'smsmail-play', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
+        playNode.connect(c.destination);
+      });
+      workletReady.catch(function () { workletReady = null; });
+    }
+    return workletReady;
+  }
+
+  function prepareMic() {
+    var c = ensureCtx();
+    if (c) c.resume().catch(function () {});
+    if (micStream) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      call.msg = window.isSecureContext ? 'This browser can’t use the microphone'
+        : 'Open this page with https:// to use the microphone';
+      render(); return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      .then(function (s) {
+        if (!inCall()) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+        micStream = s;
+        return loadWorklet().then(function () {
+          var src = c.createMediaStreamSource(s);
+          var node = new AudioWorkletNode(c, 'smsmail-mic', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+          var silent = c.createGain(); silent.gain.value = 0;
+          src.connect(node); node.connect(silent); silent.connect(c.destination);
+          node.port.onmessage = onMicFrame;
+          micNode = { node: node, src: src, silent: silent };
+        });
+      })
+      .catch(function () {
+        call.msg = 'Microphone blocked. Allow it in Settings → Apps → Safari → Microphone.';
+        render();
+      });
+  }
+  function onMicFrame(e) {
+    if (call.state !== 'active' || !call.you || !ws || ws.readyState !== 1) return;
+    var f = inject.length ? inject.shift() : (muted ? new ArrayBuffer(FRAME * 2) : e.data);
+    if (ws.bufferedAmount < 8000) ws.send(f);
+  }
+  function onAudio(buf) {
+    if (playNode && call.state === 'active' && call.you) playNode.port.postMessage(buf, [buf]);
+  }
+  function startTalk() { loadWorklet().catch(function () {}); if (!micStream) prepareMic(); requestWake(); }
+  function stopTalk() {
+    if (micNode) {
+      try { micNode.src.disconnect(); micNode.node.disconnect(); micNode.silent.disconnect(); } catch (e) {}
+      micNode = null;
+    }
+    if (micStream) { micStream.getTracks().forEach(function (t) { t.stop(); }); micStream = null; }
+    if (playNode) playNode.port.postMessage('clear');
+  }
+
+  // Keypad tones go into the call audio, like on a normal phone.
+  function dtmf(k) {
+    var lo = '123'.indexOf(k) >= 0 ? 697 : '456'.indexOf(k) >= 0 ? 770 : '789'.indexOf(k) >= 0 ? 852 : 941;
+    var hi = '147*'.indexOf(k) >= 0 ? 1209 : '369#'.indexOf(k) >= 0 ? 1477 : 1336;
+    var n = 0;
+    for (var f = 0; f < 8; f++) {
+      var a = new Int16Array(FRAME);
+      for (var i = 0; i < FRAME; i++, n++) {
+        var t = n / RATE;
+        a[i] = Math.round((Math.sin(2 * Math.PI * lo * t) + Math.sin(2 * Math.PI * hi * t)) * 0.35 * 32767);
+      }
+      inject.push(a.buffer);
+    }
+    for (var g = 0; g < 3; g++) inject.push(new ArrayBuffer(FRAME * 2));
+  }
+
+  // ---------- ringing ----------
+  function ringOnce() {
+    if (!actx || actx.state !== 'running') return;
+    var t = actx.currentTime;
+    [0, 0.55].forEach(function (off) {
+      var g = actx.createGain();
+      g.gain.setValueAtTime(0, t + off);
+      g.gain.linearRampToValueAtTime(0.3, t + off + 0.02);
+      g.gain.setValueAtTime(0.3, t + off + 0.38);
+      g.gain.linearRampToValueAtTime(0, t + off + 0.42);
+      g.connect(actx.destination);
+      [440, 480].forEach(function (fq) {
+        var o = actx.createOscillator();
+        o.frequency.value = fq; o.connect(g); o.start(t + off); o.stop(t + off + 0.45);
+      });
+    });
+  }
+  function startRing() {
+    stopRing();
+    ringOnce();
+    ringTimer = setInterval(ringOnce, 2500);
+    var on = false;
+    titleTimer = setInterval(function () { on = !on; document.title = on ? '☎ Incoming call' : 'SIM Phone'; }, 800);
+    requestWake();
+  }
+  function stopRing() {
+    clearInterval(ringTimer); ringTimer = null;
+    clearInterval(titleTimer); titleTimer = null;
+    document.title = 'SIM Phone';
+  }
+
+  function requestWake() {
+    if (navigator.wakeLock && !wakeLock) {
+      navigator.wakeLock.request('screen').then(function (l) {
+        wakeLock = l; l.addEventListener('release', function () { wakeLock = null; });
+      }).catch(function () {});
+    }
+  }
+  function releaseWake() {
+    if (el('keep').checked) return;
+    if (wakeLock) { wakeLock.release().catch(function () {}); wakeLock = null; }
+  }
+
+  // ---------- screen ----------
+  function fmt(ms) {
+    var s = Math.floor(ms / 1000), m = Math.floor(s / 60);
+    s = s % 60;
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  function render() {
+    var showCall = call.state !== 'idle';
+    el('dialer').hidden = showCall;
+    el('callscreen').hidden = !showCall;
+    if (!showCall) return;
+    el('who').textContent = call.name || call.number || 'Unknown';
+    el('sub').textContent = call.name ? call.number : '';
+    el('state').textContent = call.state === 'active' ? fmt(Date.now() - call.startedAt)
+      : call.state === 'ringing' ? (call.answering ? 'Answering…' : 'Incoming call')
+      : call.state === 'dialing' ? 'Calling…'
+      : call.msg;
+    el('msg').textContent = call.state === 'ended' ? '' : call.msg;
+    el('ringbtns').hidden = call.state !== 'ringing' || call.answering;
+    el('hang').parentNode.hidden = !(call.state === 'dialing' || call.state === 'active' || (call.state === 'ringing' && call.answering));
+    el('incall').hidden = call.state !== 'active' || !call.you;
+    el('mute').classList.toggle('on', muted);
+    el('kp').classList.toggle('on', !el('dtmf').hidden);
+  }
+  setInterval(function () { if (call.state === 'active') render(); }, 1000);
+
+  function info(text, warn) {
+    var p = el('info');
+    p.textContent = text;
+    p.className = 'info' + (warn ? ' warn' : '');
+    if (warn) setTimeout(showInfo, 3500);
+  }
+  function showInfo() {
+    if (!window.isSecureContext) return info('Open this page with https:// (install the SmsMail certificate first).', true);
+    var a = status.audio === 'system' ? 'Call audio: direct from the SIM phone.'
+      : status.audio === 'speaker' ? 'Call audio: through the SIM phone’s speaker. Keep it out of a closed bag.'
+      : 'The SIM phone’s call audio is off: calls ring here and you can answer, but you talk on the SIM phone.';
+    var c = status.canAnswer === false ? ' Answering from here needs Android 8+ and the Phone permission on the SIM phone.' : '';
+    info(a + c + ' Calls ring here while this page is open.');
+  }
+
+  function buildPad(box, onKey) {
+    var keys = [['1', ''], ['2', 'ABC'], ['3', 'DEF'], ['4', 'GHI'], ['5', 'JKL'], ['6', 'MNO'],
+      ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'], ['*', ''], ['0', '+'], ['#', '']];
+    keys.forEach(function (k) {
+      var b = document.createElement('button');
+      b.className = 'k';
+      b.innerHTML = k[0] + '<small>' + k[1] + '</small>';
+      b.addEventListener('click', function () { onKey(k[0]); });
+      if (k[0] === '0') {
+        var held = null;
+        b.addEventListener('touchstart', function () { held = setTimeout(function () { held = 'plus'; onKey('+'); }, 600); }, { passive: true });
+        b.addEventListener('touchend', function (e) { if (held === 'plus') { e.preventDefault(); } clearTimeout(held); held = null; });
+      }
+      box.appendChild(b);
+    });
+  }
+  buildPad(el('pad'), function (k) {
+    var n = el('num');
+    if (k === '+' && n.value.slice(-1) === '0') n.value = n.value.slice(0, -1);
+    n.value += k;
+  });
+  buildPad(el('dtmf'), function (k) { if (call.state === 'active') dtmf(k); });
+
+  el('call').addEventListener('click', dial);
+  el('num').addEventListener('keydown', function (e) { if (e.key === 'Enter') dial(); });
+  el('del').addEventListener('click', function () { var n = el('num'); n.value = n.value.slice(0, -1); });
+  el('answer').addEventListener('click', answer);
+  el('decline').addEventListener('click', decline);
+  el('hang').addEventListener('click', hangup);
+  el('mute').addEventListener('click', function () { muted = !muted; render(); });
+  el('kp').addEventListener('click', function () { el('dtmf').hidden = !el('dtmf').hidden; render(); });
+  el('keep').checked = localStorage.getItem('smsmail-keep') === '1';
+  el('keep').addEventListener('change', function () {
+    localStorage.setItem('smsmail-keep', el('keep').checked ? '1' : '0');
+    if (el('keep').checked) requestWake(); else if (!inCall()) releaseWake();
+  });
+  if (el('keep').checked) requestWake();
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && (el('keep').checked || inCall())) requestWake(); // iOS drops the lock when hidden
+  });
+
+  // For Safari's Web Inspector: smsmailDebug() shows the audio state.
+  window.smsmailDebug = function () {
+    return { ws: ws && ws.readyState, call: call.state, you: call.you, ctx: actx && actx.state,
+      sampleRate: actx && actx.sampleRate, player: !!playNode, mic: !!micNode, muted: muted, dtmfQueued: inject.length };
+  };
+
+  ensureCtx();
+  updateUnlock();
+  showInfo();
+  render();
+  connect();
+})();
+</script>
+</body>
+</html>

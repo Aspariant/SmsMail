@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lets SmsMail use the microphone during a phone call on the SIM phone, and
+     press the phone app's own Speaker button when a call is relayed (apps
+     can't switch a cellular call to speaker any other way). It only looks
+     at the in-call screen, and only while a call is being relayed. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds|flagIncludeNotImportantViews"
+    android:canRetrieveWindowContent="true"
+    android:notificationTimeout="1000"
+    android:description="@string/bridge_accessibility_description" />

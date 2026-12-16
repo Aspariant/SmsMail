@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Permissions for SMS, network/SMTP, and incoming call detection -->
     <uses-feature
@@ -11,6 +12,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <!-- Optional: shows the caller's contact name in call alerts -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <!-- LAN delivery: background server the iPhone Shortcut connects to -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -20,9 +23,29 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Paired Android phones. SIM phone: read and send texts, answer / end / place
+         calls, and carry the call's audio. Receiver: ring and talk like a VoIP call. -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Only granted when SmsMail is installed as a privileged system app (see
+         docs/PAIRED_ANDROID.md): lets the SIM phone carry call audio directly. -->
+    <uses-permission android:name="android.permission.CAPTURE_AUDIO_OUTPUT"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.CALL_AUDIO_INTERCEPTION"
+        tools:ignore="ProtectedPermissions" />
+
     <application
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.Material.Light.DarkActionBar"
+        android:theme="@style/AppTheme"
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -74,6 +97,68 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local network server that relays the user's own SMS and call alerts to their iPhone on the same Wi-Fi" />
+        </service>
+
+        <!-- ===== Paired Android phones ===== -->
+        <activity android:name=".MessagesActivity" android:exported="false" android:label="Messages" />
+        <activity android:name=".ThreadActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".DialerActivity" android:exported="false" android:label="Phone" />
+        <!-- Exported so adb can open it; it only starts a test by itself in debug builds. -->
+        <activity android:name=".AudioTestActivity" android:exported="true" android:label="Call audio test" />
+        <!-- Exported so adb can open it; it only reads a file given by adb in debug builds. -->
+        <activity android:name=".BridgeUpdateActivity" android:exported="true" android:label="Call bridge firmware" />
+        <activity
+            android:name=".CallActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showOnLockScreen="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="app.smsmail.call" />
+
+        <service
+            android:name=".PairService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the user's two phones connected on the local network to relay their own texts and calls" />
+        </service>
+
+        <service
+            android:name=".CallAudioService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Carries the audio of the user's own phone call between their two phones" />
+        </service>
+
+        <!-- Receiver: the relayed call registered with Android as a self-managed (VoIP) call. -->
+        <service
+            android:name=".RelayConnectionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
+
+        <receiver android:name=".CallActionReceiver" android:exported="false" />
+
+        <!-- SIM phone, optional: lets SmsMail use the microphone during a call
+             ("speaker" call-audio mode) and press the call screen's Speaker button. -->
+        <service
+            android:name=".BridgeAccessibility"
+            android:exported="false"
+            android:label="SmsMail call audio"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/bridge_accessibility" />
         </service>
     </application>
 </manifest>

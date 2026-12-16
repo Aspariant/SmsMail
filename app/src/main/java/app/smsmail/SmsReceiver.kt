@@ -3,7 +3,9 @@ package app.smsmail
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Telephony
+import android.telephony.SmsMessage
 
 /**
  * Receives SMS from the system, encrypts each message into the on-disk queue
@@ -14,7 +16,7 @@ class SmsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-        val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        val parts = messages(intent)
         if (parts.isNullOrEmpty()) return
 
         val bySender = LinkedHashMap<String, StringBuilder>()
@@ -39,5 +41,14 @@ class SmsReceiver : BroadcastReceiver() {
                 pending.finish()
             }
         }.start()
+    }
+
+    /** getMessagesFromIntent needs Android 4.4; before that the PDUs are decoded by hand. */
+    private fun messages(intent: Intent): Array<SmsMessage>? {
+        if (Build.VERSION.SDK_INT >= 19) return Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        @Suppress("DEPRECATION")
+        val pdus = intent.extras?.get("pdus") as? Array<*> ?: return null
+        @Suppress("DEPRECATION")
+        return pdus.mapNotNull { pdu -> (pdu as? ByteArray)?.let { SmsMessage.createFromPdu(it) } }.toTypedArray()
     }
 }
