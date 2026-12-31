@@ -9,3 +9,6 @@
 *.aab
 *.jks
 *.keystore
+
+# Native build files
+app/.cxx/

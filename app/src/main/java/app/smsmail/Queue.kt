@@ -22,8 +22,9 @@ import java.util.concurrent.TimeUnit
  *
  * The same queue feeds every delivery method:
  *  - Email: one WorkManager job per file (SendWorker).
- *  - LAN: Bark push notifications (BarkPush) when an iPhone has registered,
- *    and the iPhone Shortcut, which pulls files from LanServer, oldest first.
+ *  - LAN: the Linphone app on the iPhone (LinphoneHub) when it is set up, Bark
+ *    push notifications (BarkPush) when an iPhone has registered, and the
+ *    iPhone Shortcut, which pulls files from LanServer, oldest first.
  * A file is deleted only once its message has been delivered.
  */
 object Queue {
@@ -61,20 +62,21 @@ object Queue {
     fun names(ctx: Context): List<String> =
         dir(ctx).list()?.filter { it.endsWith(".enc") }?.sorted() ?: emptyList()
 
-    /** Encrypts first, then writes. Plaintext never reaches disk. */
-    fun add(ctx: Context, kind: String, number: String, timeMillis: Long, text: String) {
+    /** Encrypts first, then writes. Plaintext never reaches disk. [viaLinphone] false: only the other ways. */
+    fun add(ctx: Context, kind: String, number: String, timeMillis: Long, text: String, viaLinphone: Boolean = true) {
         val payload = "$kind\n$number\n$timeMillis\n$text".toByteArray(Charsets.UTF_8)
         val name = "%013d-%s.enc".format(System.currentTimeMillis(), UUID.randomUUID())
         val tmp = File(dir(ctx), "$name.tmp")
         tmp.writeBytes(Crypto.encrypt(KeyStoreKey.get(ctx), payload))
-        // Bark gets the first try: reserve the message before the Shortcut can see it.
-        val bark = BarkPush.reserve(ctx, name)
+        // Linphone, or else Bark, gets the first try: reserve the message before the Shortcut can see it.
+        val linphone = viaLinphone && LinphoneHub.isActive(ctx) && LinphoneHub.isConnected && LanHub.claimForPush(name)
+        val bark = !linphone && BarkPush.reserve(ctx, name)
         // Rename so a half-written file is never picked up as a message.
         if (!tmp.renameTo(File(dir(ctx), name))) {
-            if (bark) LanHub.pushFinished(name)
+            if (bark || linphone) LanHub.pushFinished(name)
             error("rename failed")
         }
-        dispatch(ctx, name, bark)
+        dispatch(ctx, name, bark, linphone)
     }
 
     /**
@@ -105,8 +107,8 @@ object Queue {
         file(ctx, name).delete()
     }
 
-    /** Hands a new message to whichever delivery method is selected. [bark]: BarkPush has reserved it. */
-    private fun dispatch(ctx: Context, name: String, bark: Boolean) {
+    /** Hands a new message to whichever delivery method is selected. [bark], [linphone]: who has reserved it. */
+    private fun dispatch(ctx: Context, name: String, bark: Boolean, linphone: Boolean) {
         val store = Store(ctx)
         when {
             store.isReceiver() -> Unit // no SIM: nothing to forward
@@ -116,7 +118,11 @@ object Queue {
             }
             store.isLan() -> {
                 LanService.start(ctx)
-                if (bark) BarkPush.send(ctx, name) else LanHub.signal()
+                when {
+                    linphone -> LinphoneHub.push(ctx, name)
+                    bark -> BarkPush.send(ctx, name)
+                    else -> LanHub.signal()
+                }
             }
             else -> enqueueEmail(ctx, name)
         }
@@ -141,8 +147,10 @@ object Queue {
             store.isLan() -> {
                 WorkManager.getInstance(ctx.applicationContext).cancelAllWorkByTag(EMAIL_WORK_TAG)
                 LanService.start(ctx)
+                LinphoneHub.reconnect(ctx)
                 LanHub.signal()
-                BarkPush.flush(ctx)
+                // With Linphone connected, what is waiting goes there; Bark is the backup.
+                if (!LinphoneHub.isActive(ctx) || !LinphoneHub.isConnected) BarkPush.flush(ctx)
             }
             else -> names(ctx).forEach { enqueueEmail(ctx, it) }
         }

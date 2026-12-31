@@ -60,6 +60,10 @@ class SettingsActivity : Activity() {
     private lateinit var barkKeyView: TextView
     private lateinit var cbCriticalCalls: CheckBox
     private lateinit var qrView: ImageView
+    private var etLinUser: Kit.Field? = null
+    private lateinit var etLinPassword: Kit.Field
+    private lateinit var etLinIphone: Kit.Field
+    private lateinit var linStatus: Kit.Row
     private lateinit var senderOptions: LinearLayout
     private val grants = ArrayList<Grant>()
     private var qrSize = 0
@@ -94,7 +98,8 @@ class SettingsActivity : Activity() {
         senderOnly.addView(ui.header("Delivery method"))
         val deliveryGroup = ui.group()
         delivery = ui.Choices(deliveryGroup, listOf(
-            Kit.Option("iPhone", "Notifications through the free Bark app, calls in Safari. No email account needed.", Icons.WIFI, badge = "Recommended"),
+            Kit.Option("iPhone", if (LinphoneHub.supported(this)) "Real calls and texts in the free Linphone app, or notifications in Bark"
+                else "Notifications through the free Bark app, calls in Safari. No email account needed.", Icons.WIFI, badge = "Recommended"),
             Kit.Option("Paired Android phone", "Texts, replies and calls", Icons.LINK),
             Kit.Option("Email", "Through iCloud or Gmail", Icons.MAIL),
         ), when (store.delivery()) {
@@ -171,6 +176,18 @@ class SettingsActivity : Activity() {
         updateLanInfo() // Wi-Fi may have changed while we were away
         updatePairInfo()
         refreshGrants()
+        if (etLinUser != null) ticker.post(tick)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ticker.removeCallbacks(tick)
+    }
+
+    /** Linphone connects while the screen is open, so its status is kept up to date. */
+    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() { updateLinphoneInfo(); ticker.postDelayed(this, 1000) }
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
@@ -229,7 +246,8 @@ class SettingsActivity : Activity() {
 
     private fun buildLanSection(sec: LinearLayout) {
         val p = ui.p
-        sec.addView(ui.header("Set up the iPhone"))
+        if (LinphoneHub.supported(this)) buildLinphone(sec)
+        sec.addView(ui.header("Set up the iPhone for Bark"))
         hint(sec, "Texts and call alerts appear on the iPhone as notifications from the free Bark app, end-to-end " +
             "encrypted. For the setup, both phones must be on the same Wi-Fi, or the iPhone joins this phone's hotspot.")
         val setup = ui.group()
@@ -312,6 +330,115 @@ class SettingsActivity : Activity() {
         calls.addView(lanCallStatus, ui.lp())
         callControls(calls)
         sec.addView(calls, ui.lp())
+    }
+
+    // ---- iPhone: Linphone ----
+
+    private fun buildLinphone(sec: LinearLayout) {
+        sec.addView(ui.header("Calls and texts in Linphone"))
+        hint(sec, "The iPhone rings like for any call, even when locked, and every contact gets a chat you can answer in. " +
+            "Needs the free Linphone app on the iPhone and two free accounts from linphone.org: one for the iPhone, and " +
+            "one for SmsMail. Works anywhere both phones have internet. Keep this phone on its charger.")
+        val g = ui.group()
+        val b = g.block(ui.col(), pad = 16)
+        val a = store.linphone()
+        val plain = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        fun shown(user: String, domain: String) = if (domain == LinphoneText.DOMAIN) user else "$user@$domain"
+        val user = ui.Field("SmsMail's Linphone username", plain).apply {
+            setSupporting("An account only SmsMail uses. Don't sign in to it anywhere else.")
+            text = a?.let { shown(it.user, it.domain) } ?: ""
+        }
+        etLinUser = user
+        b.addView(user, ui.lp())
+        etLinPassword = ui.Field("Its password", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        b.addView(etLinPassword, ui.lp(t = 8))
+        etLinIphone = ui.Field("The iPhone's Linphone username", plain).apply {
+            setSupporting("The account Linphone on the iPhone is signed in with. Only it can text and call through this phone.")
+            text = a?.let { LinphoneText.address(it.iphone) }?.let { shown(it.first, it.second) } ?: ""
+        }
+        b.addView(etLinIphone, ui.lp(t = 8))
+        b.addView(ui.button("Connect", B.FILLED, Icons.LINK) { connectLinphone() }, ui.lp(Kit.WRAP, Kit.WRAP, t = 12, g = Gravity.RIGHT))
+        linStatus = ui.row("Status", "", Icons.LINK)
+        g.addView(linStatus, ui.lp())
+        g.action(Icons.CALL, "Test call", "Rings the iPhone and plays a soft sound for ten seconds") {
+            linphoneTest("Ringing the iPhone…", LinphoneHub::testCall)
+        }
+        g.action(Icons.SEND, "Send test message") { linphoneTest("Sending…", LinphoneHub::testMessage) }
+        sec.addView(g, ui.lp())
+
+        val access = ui.group()
+        access.grant(Icons.CHAT, "Allow text messages", "Receive and send, with contact names", listOf(
+            Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS,
+            Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS), 5)
+        callControls(access)
+        access.action(Icons.DELETE, "Disconnect Linphone", "Signs out and deletes its chats from this phone", danger = true) {
+            ui.dialog("Disconnect Linphone?", "Calls and texts go to Bark or the SIM Phone page again. The chats on the iPhone stay there, " +
+                "but new ones are made if you connect again.", Icons.DELETE, confirm = "Disconnect", cancel = "Cancel", danger = true,
+                onConfirm = {
+                    LinphoneHub.forget(this)
+                    listOfNotNull(etLinUser, etLinPassword, etLinIphone).forEach { it.text = "" }
+                    updateLinphoneInfo()
+                    ui.snack("Linphone disconnected")
+                })
+        }
+        sec.addView(access, ui.lp(t = 12))
+        updateLinphoneInfo()
+    }
+
+    /** Saves the account if what was typed is complete; false (with a message) if it isn't. */
+    private fun saveLinphone(): Boolean {
+        val user = etLinUser ?: return true
+        if (user.text.isBlank() && etLinIphone.text.isBlank()) return true // not used
+        val me = LinphoneText.address(user.text)
+        val iphone = LinphoneText.address(etLinIphone.text)
+        val old = store.linphone()
+        val password = etLinPassword.text.ifEmpty {
+            old?.takeIf { me != null && it.user == me.first && it.domain == me.second }?.password ?: ""
+        }
+        val wrong = when {
+            me == null -> "Enter SmsMail's Linphone username"
+            iphone == null -> "Enter the iPhone's Linphone username"
+            me.first.equals(iphone.first, ignoreCase = true) && me.second == iphone.second ->
+                "SmsMail and the iPhone need an account each"
+            password.isEmpty() -> "Enter the password of SmsMail's Linphone account"
+            else -> null
+        }
+        if (wrong != null) { ui.snack(wrong); return false }
+        store.setLinphone(Store.LinphoneAccount(me!!.first, me.second, password, "${iphone!!.first}@${iphone.second}"))
+        etLinPassword.text = ""
+        return true
+    }
+
+    private fun connectLinphone() {
+        if (etLinUser?.text.isNullOrBlank()) return ui.snack("Enter SmsMail's Linphone username")
+        if (!saveLinphone()) return
+        if (!store.isLan()) return ui.snack("Tap Save to switch to iPhone mode and connect")
+        LanService.start(this)
+        LinphoneHub.reconnect(this)
+        updateLinphoneInfo()
+        ui.snack("Connecting…")
+    }
+
+    private fun linphoneTest(started: String, test: ((String) -> Unit) -> Unit) {
+        if (!LinphoneHub.isActive(this)) return ui.snack("Connect Linphone first")
+        ui.snack(started)
+        test { msg -> runOnUiThread { if (!isFinishing) ui.snack(msg) } }
+    }
+
+    private fun updateLinphoneInfo() {
+        if (etLinUser == null) return
+        val p = ui.p
+        etLinPassword.setSupporting(if (store.hasLinphone()) "Saved. Leave empty to keep it." else null)
+        val on = LinphoneHub.isActive(this)
+        val ok = on && LinphoneHub.isConnected
+        linStatus.setSub(when {
+            !store.hasLinphone() -> "Not set up"
+            !store.isLan() -> "Not in use (choose iPhone and save)"
+            else -> LinphoneHub.state
+        } + (LinphoneHub.problem?.takeIf { on }?.let { "\n$it" } ?: "") +
+            "\nCall audio: ${CallBridge.describe(this)}" + CallControl.answerLimit(this))
+        if (ok) linStatus.setIcon(Icons.LINK, p.successContainer, p.onSuccessContainer)
+        else linStatus.setIcon(Icons.LINK, p.secondaryContainer, p.onSecondaryContainer)
     }
 
     /** By name (survives IP changes); null without a local network. */
@@ -404,14 +531,9 @@ class SettingsActivity : Activity() {
     private fun updateLanCallInfo() {
         if (!::lanPhoneView.isInitialized) return
         lanPhoneView.text = phoneUrl()
-        val audio = when (CallBridge.mode(this)) {
-            CallBridge.MODE_SYSTEM -> "system app: direct call audio"
-            CallBridge.MODE_SPEAKER -> "speakerphone relay (accessibility on)"
-            else -> "off: calls ring and can be answered on the iPhone, but you talk on this phone"
-        }
         val pages = WebHub.count
-        lanCallStatus.setSub("SIM Phone pages open: $pages (${PhoneServer.state})\nCall audio: $audio" +
-            if (Build.VERSION.SDK_INT < 26) "\nAndroid 8+ is needed to answer calls from the iPhone." else "")
+        lanCallStatus.setSub("SIM Phone pages open: $pages (${PhoneServer.state})\nCall audio: ${CallBridge.describe(this)}" +
+            CallControl.answerLimit(this))
         val p = ui.p
         if (pages > 0) lanCallStatus.setIcon(Icons.PHONE, p.successContainer, p.onSuccessContainer)
         else lanCallStatus.setIcon(Icons.PHONE, p.secondaryContainer, p.onSecondaryContainer)
@@ -522,6 +644,8 @@ class SettingsActivity : Activity() {
             }
         }
 
+        if (lan && !saveLinphone()) return
+
         val previousTheme = store.theme()
         val themeValue = themeValue()
         val receiverValue = if (receiverSeg.selected == 1) "android" else "iphone"
@@ -618,7 +742,9 @@ class SettingsActivity : Activity() {
             g.grant(Icons.CALL, "Allow phone", "Ring, answer and make calls", perms, 5)
             g.grant(Icons.MIC, "Allow microphone", "Call audio", listOf(Manifest.permission.RECORD_AUDIO), 5)
         }
-        g.action(Icons.ACCESSIBILITY, "Turn on call audio", "Accessibility → SmsMail call audio", opens = true) {
+        rootRows += g.action(Icons.SHIELD, "Call audio with root", "", opens = true) { rootDialog() }
+        refreshRoot()
+        g.action(Icons.ACCESSIBILITY, "Call audio without root", "Accessibility → SmsMail call audio (speakerphone)", opens = true) {
             ui.dialog(
                 "Call audio on the SIM phone",
                 "Android only lets an app use the microphone during a phone call if it is an " +
@@ -632,22 +758,116 @@ class SettingsActivity : Activity() {
         }
     }
 
+    /** Rows that show whether this phone uses root for call audio (one per delivery method). */
+    private val rootRows = ArrayList<Kit.Row>()
+
+    private fun refreshRoot() {
+        if (RootPipe.supported(this)) {
+            for (r in rootRows) r.setSub(if (RootPipe.isOn(this)) "On"
+                else "Tap to turn on: carries the call's own sound, and answers calls. For a rooted phone")
+            return
+        }
+        val s = RootSetup.state(this)
+        for (r in rootRows) {
+            r.setSub(when (s) {
+                RootSetup.State.ON -> "On"
+                RootSetup.State.RESTART_TO_FINISH -> "Restart this phone to finish"
+                RootSetup.State.RESTART_TO_REMOVE -> "Restart this phone to finish removing it"
+                RootSetup.State.NO_EFFECT -> "Installed, but Android didn't accept it"
+                RootSetup.State.OFF -> "Clearest sound. For a rooted phone; not needed with a call bridge"
+            })
+        }
+    }
+
+    /** Phones where root access is enough: no module and no restart. */
+    private fun rootPipeDialog() {
+        if (RootPipe.isOn(this)) return ui.dialog(
+            "Call audio with root is on", "SmsMail uses root during calls you take on the iPhone, to join the call's sound " +
+                "and to answer.\n\nNow: ${CallBridge.describe(this)}.",
+            Icons.SHIELD, confirm = "Turn off", cancel = "Close", danger = true,
+            onConfirm = { RootPipe.turnOff(this); refreshRoot() },
+        )
+        ui.dialog(
+            "Call audio with root", "For this phone's audio chip, root access is all SmsMail needs: nothing is installed and " +
+                "no restart. During a call you take on the iPhone, a small program joins the call's own sound to it and " +
+                "silences this phone's microphone. It puts everything back when the call ends.\n\nYour root app will ask to " +
+                "allow SmsMail. Allow it for good, or calls can't be answered while this phone is locked.",
+            Icons.SHIELD, confirm = "Turn on", cancel = "Cancel",
+            onConfirm = {
+                ui.snack("Asking for root…")
+                Thread {
+                    val err = RootPipe.turnOn(this)
+                    runOnUiThread { if (!isFinishing) { refreshRoot(); ui.snack(err ?: "Call audio with root is on") } }
+                }.start()
+            },
+        )
+    }
+
+    private fun rootDialog() {
+        if (RootPipe.supported(this)) return rootPipeDialog()
+        val undo = "\n\nTo undo it, tap here again or remove \"SmsMail call audio\" in your root app."
+        when (RootSetup.state(this)) {
+            RootSetup.State.OFF -> ui.dialog(
+                "Call audio with root",
+                "For a phone that is already rooted with Magisk, KernelSU or APatch. SmsMail adds a small module that " +
+                    "makes it a system app, so it can carry the call's own sound instead of using the speaker and " +
+                    "microphone.\n\nYour root app will ask to allow SmsMail, and the phone has to restart once. " +
+                    "How well it works depends on the phone's audio hardware. If you use an ESP32 call bridge, you don't need this." + undo,
+                Icons.SHIELD, confirm = "Install", cancel = "Cancel", onConfirm = { runRoot { RootSetup.install(this) } },
+            )
+            RootSetup.State.NO_EFFECT -> ui.dialog(
+                "Android didn't accept it",
+                "The module is installed, but SmsMail still isn't a system app. Check that \"SmsMail call audio\" is " +
+                    "switched on in your root app's modules. It switches itself off if the phone didn't start properly " +
+                    "with it. KernelSU also needs a module that mounts system files.\n\nYou can install it again here.",
+                Icons.WARNING, confirm = "Install again", cancel = "Cancel", onConfirm = { runRoot { RootSetup.install(this) } },
+            )
+            RootSetup.State.ON -> ui.dialog(
+                "Call audio with root is on",
+                "SmsMail is a system app on this phone.\n\nNow: ${CallBridge.describe(this)}.",
+                Icons.SHIELD, confirm = "Remove", cancel = "Close", danger = true,
+                onConfirm = { runRoot { RootSetup.remove(this) } },
+            )
+            RootSetup.State.RESTART_TO_FINISH, RootSetup.State.RESTART_TO_REMOVE -> restartDialog()
+        }
+    }
+
+    private fun restartDialog() = ui.dialog(
+        "Restart this phone?", "The change takes effect after a restart.",
+        Icons.REFRESH, confirm = "Restart now", cancel = "Later",
+        onConfirm = {
+            Thread {
+                val err = RootSetup.restartPhone()
+                if (err != null) runOnUiThread { if (!isFinishing) ui.snack(err) }
+            }.start()
+        },
+    )
+
+    /** Root work off the main thread: the root app may be asking the user. */
+    private fun runRoot(work: () -> String?) {
+        ui.snack("Asking for root…")
+        Thread {
+            val err = work()
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                refreshRoot()
+                if (err != null) ui.snack(err) else restartDialog()
+            }
+        }.start()
+    }
+
     private fun updatePairInfo() {
         val p = ui.p
+        refreshRoot()
         if (::pairCodeView.isInitialized) {
             pairCodeView.text = PairCrypto.format(store.pairCode())
-            val audio = when (CallBridge.mode(this)) {
-                CallBridge.MODE_SYSTEM -> "system app: direct call audio"
-                CallBridge.MODE_SPEAKER -> "speakerphone relay (accessibility on)"
-                else -> "off: calls ring and can be answered on the other phone, but you talk on this one"
-            }
             val link = when {
                 SenderHub.isConnected -> "connected (${SenderHub.receiverAddress})"
                 store.isPairSender() -> PairService.state
                 else -> "not in use (choose Paired Android phone and save)"
             }
-            pairStatus.setSub("Other phone: $link\nCall audio: $audio" +
-                if (Build.VERSION.SDK_INT < 26) "\nAndroid 8+ is needed to answer calls from the other phone." else "")
+            pairStatus.setSub("Other phone: $link\nCall audio: ${CallBridge.describe(this)}" +
+                CallControl.answerLimit(this))
             if (SenderHub.isConnected) pairStatus.setIcon(Icons.LINK, p.successContainer, p.onSuccessContainer)
             else pairStatus.setIcon(Icons.LINK, p.secondaryContainer, p.onSecondaryContainer)
         }
@@ -689,7 +909,16 @@ class SettingsActivity : Activity() {
         sec.addView(g, ui.lp())
 
         sec.addView(ui.header("Call bridge"))
+        hint(sec, "An ESP32 that carries calls between the phones over Bluetooth. You don't need one if the SIM phone " +
+            "is rooted and has \"Call audio with root\" on.")
         val actions = ui.group()
+        actions.addView(ui.switchRow("Take calls through the call bridge",
+            "When one is connected. Off: calls come straight from the SIM phone", Icons.ROUTER, store.useBridge()) { on ->
+            store.setUseBridge(on)
+            if (!on) BridgeHub.disconnect()
+            PairService.reconnectNow()
+            updatePairInfo()
+        }.first, ui.lp())
         actions.action(Icons.WAVES, "Test call audio", "Through the call bridge", opens = true) {
             startActivity(Intent(this, AudioTestActivity::class.java))
         }

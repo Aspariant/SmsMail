@@ -21,7 +21,8 @@ import java.util.concurrent.Executors
  * Also runs, while in LAN mode:
  *  - an mDNS responder, so the iPhone finds this phone as smsmail-xxxx.local
  *    even after its IP address changes;
- *  - the HTTPS phone page (PhoneServer) for answering and making calls on the iPhone.
+ *  - the HTTPS phone page (PhoneServer) for answering and making calls on the iPhone;
+ *  - the link to the Linphone app on the iPhone (LinphoneHub), if it is set up.
  */
 class LanService : Service() {
 
@@ -97,6 +98,7 @@ class LanService : Service() {
         networkChanged()
         netWatch = NetWatch(applicationContext) { networkChanged() }.also { it.start() }
         BarkPush.watchInternet(applicationContext)
+        LinphoneHub.sync(applicationContext)
     }
 
     /** Runs on [worker]. */
@@ -155,6 +157,7 @@ class LanService : Service() {
         netWatch?.stop()
         netWatch = null
         BarkPush.unwatchInternet()
+        LinphoneHub.stop()
         server?.stop()
         server = null
         // After anything already queued, so nothing is started again behind our back.

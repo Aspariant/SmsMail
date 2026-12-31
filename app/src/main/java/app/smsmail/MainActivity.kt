@@ -223,19 +223,32 @@ class MainActivity : Activity() {
                 c.info(Icons.KEY, "Pairing code", PairCrypto.format(store.pairCode()))
                 c.info(Icons.PHONE, "Other phone",
                     if (connected) "Connected (${SenderHub.receiverAddress})" else PairService.state, connected)
-                c.info(Icons.MIC, "Call audio", CallBridge.mode(this))
+                c.info(Icons.MIC, "Call audio", CallBridge.describe(this).replaceFirstChar { it.uppercase() })
                 c.info(Icons.WIFI, "This phone's address", Net.localIpv4() ?: "No Wi-Fi or hotspot")
             }
             lan -> {
                 val barkDevices = store.barkDevices().size
                 val barkError = store.barkLastError()
+                val linphone = LinphoneHub.isActive(this)
+                val linphoneOk = linphone && LinphoneHub.isConnected
                 hero(
                     Icons.WIFI, "Forwarding to your iPhone",
-                    if (barkDevices > 0) "As Bark notifications, end-to-end encrypted. LAN server: ${LanService.state}"
+                    if (linphoneOk) "Calls and texts go to Linphone on the iPhone." +
+                        (if (barkDevices > 0) " Bark is the backup." else "")
+                    else if (linphone) "Linphone: ${LinphoneHub.state}." +
+                        (if (barkDevices > 0) " Until it connects, Bark takes over." else " Texts wait here until it connects.")
+                    else if (barkDevices > 0) "As Bark notifications, end-to-end encrypted. LAN server: ${LanService.state}"
                     else "Set up Bark on the iPhone: Settings → scan the QR code. LAN server: ${LanService.state}",
                     if (waiting > 0) "$waiting waiting" else "Nothing waiting",
                     if (waiting > 0) Mood.ACCENT else Mood.GOOD,
                 )
+                if (LinphoneHub.supported(this)) c.info(Icons.CALL, "Linphone (calls and texts)", when {
+                    !linphone -> "Not set up · Tap to set up"
+                    else -> LinphoneHub.state + (LinphoneHub.problem?.let { "\n$it" } ?: "")
+                }, if (linphone) linphoneOk && LinphoneHub.problem == null else null,
+                    if (linphone) null else { { startActivity(Intent(this, SettingsActivity::class.java)) } })
+                if (linphone) c.info(Icons.MIC, "Call audio", CallBridge.describe(this).replaceFirstChar { it.uppercase() },
+                    CallBridge.mode(this) != CallBridge.MODE_NONE)
                 c.info(Icons.BELL, "Bark notifications", when {
                     barkDevices == 0 -> "Not set up · Tap to set up"
                     barkError != null -> "Problem: $barkError"

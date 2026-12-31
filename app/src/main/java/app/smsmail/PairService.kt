@@ -212,6 +212,11 @@ class PairService : Service() {
     private fun bridgeLoop() {
         var backoff = 3000L
         while (running) {
+            if (!store.useBridge()) {
+                BridgeHub.disconnect() // in case it was switched off while we were connecting
+                bridgeState = "switched off"; backoff = 3000L
+                sleep(30_000); continue
+            }
             val secret = store.pairSecret()
             if (secret == null || Net.localIpv4() == null) { sleep(30_000); continue }
             val link = connectBridge(secret)
@@ -226,6 +231,7 @@ class PairService : Service() {
             refresh(this)
             while (running && !link.closed) {
                 sleep(HEARTBEAT_MS)
+                if (!store.useBridge()) { link.close(); break }
                 if (System.currentTimeMillis() - link.lastReceived > SILENT_LIMIT_MS) link.close()
                 else { link.send(org.json.JSONObject().put("t", "ping")); BridgeHub.keepAlive() }
             }
@@ -412,7 +418,10 @@ class CallAudioService : Service() {
                 if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
                 else startForeground(NOTIFICATION_ID, n)
             } catch (_: Exception) { stopSelf() }
-            Store(this).fail("Microphone blocked during a call: ${e.javaClass.simpleName}")
+            // With root the call's audio doesn't come from the microphone, so nothing is lost.
+            if (receiver || CallBridge.mode(this) != CallBridge.MODE_SYSTEM) {
+                Store(this).fail("Microphone blocked during a call: ${e.javaClass.simpleName}")
+            }
         }
         synchronized(lock) {
             pending = false

@@ -2,6 +2,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Linphone needs Android 6; it is never loaded below that (LinphoneHub.supported). -->
+    <uses-sdk tools:overrideLibrary="org.linphone.core" />
+    <!-- Linphone's library asks for these; SmsMail uses it for voice and text only. -->
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove"
+        tools:ignore="PermissionImpliesUnsupportedChromeOsHardware" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" tools:node="remove" />
+
     <!-- Permissions for SMS, network/SMTP, and incoming call detection -->
     <uses-feature
         android:name="android.hardware.telephony"
@@ -36,11 +46,15 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <!-- Only granted when SmsMail is installed as a privileged system app (see
-         docs/PAIRED_ANDROID.md): lets the SIM phone carry call audio directly. -->
+    <!-- Only granted when SmsMail is a privileged system app on a rooted SIM phone
+         (RootSetup): hear the caller directly, speak into the call, and answer calls
+         on Android 5 to 7. Any permission added here must also be in
+         RootSetup.PRIVILEGED, or phones with the module may not start. -->
     <uses-permission android:name="android.permission.CAPTURE_AUDIO_OUTPUT"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.CALL_AUDIO_INTERCEPTION"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.MODIFY_PHONE_STATE"
         tools:ignore="ProtectedPermissions" />
 
     <application

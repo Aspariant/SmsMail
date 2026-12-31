@@ -139,6 +139,9 @@ class Store(context: Context) {
     fun setBridgeLastHost(host: String) { prefs.edit().putString("bridge_last_host", host).apply() }
     /** Ever connected to a call bridge: keep looking for it more often. */
     fun bridgeSeen(): Boolean = prefs.contains("bridge_last_host")
+    /** Receiver: take calls through the call bridge when there is one (off: through the SIM phone's app). */
+    fun useBridge(): Boolean = prefs.getBoolean("use_bridge", true)
+    fun setUseBridge(on: Boolean) { prefs.edit().putBoolean("use_bridge", on).apply() }
 
     /** Receiver: newest message time the user has seen in each conversation (for "unread"). */
     fun threadSeen(thread: Long): Long = prefs.getLong("seen_$thread", 0L)
@@ -277,6 +280,70 @@ class Store(context: Context) {
     fun barkLastOk(): Long = prefs.getLong("bark_last_ok", 0L)
     fun barkLastError(): String? = prefs.getString("bark_last_error", null)
     fun barkLastErrorTime(): Long = prefs.getLong("bark_last_error_time", 0L)
+
+    // ---- Linphone: calls and texts in the Linphone app on the iPhone ----
+
+    /** SmsMail's own Linphone account, and the address the iPhone's Linphone is signed in with. */
+    data class LinphoneAccount(val user: String, val domain: String, val password: String, val iphone: String) {
+        val address get() = "sip:$user@$domain"
+        // Never the password, in case this ends up in a log.
+        override fun toString() = "LinphoneAccount($domain)"
+    }
+
+    fun linphone(): LinphoneAccount? = secret("linphone")?.let {
+        try {
+            val o = org.json.JSONObject(it)
+            LinphoneAccount(o.getString("user"), o.getString("domain"), o.getString("password"), o.getString("iphone"))
+        } catch (_: Exception) { null }
+    }
+
+    fun hasLinphone(): Boolean = prefs.contains("linphone")
+
+    /** Chats belong to a pair of accounts, so changing either starts new ones. */
+    @Synchronized
+    fun setLinphone(a: LinphoneAccount?) {
+        val old = linphone()
+        val e = prefs.edit()
+        if (a == null) e.remove("linphone")
+        else e.putString("linphone", Crypto.encryptString(KeyStoreKey.get(appCtx), org.json.JSONObject()
+            .put("user", a.user).put("domain", a.domain).put("password", a.password).put("iphone", a.iphone).toString()))
+        if (a == null || old == null || old.address != a.address || old.iphone != a.iphone) e.remove("linphone_chats")
+        e.commit()
+    }
+
+    /** One chat on the iPhone: Linphone's [id] for it, and the number its replies go to ("" for the SmsMail chat). */
+    data class LinphoneChat(val id: String, val number: String)
+
+    @Synchronized
+    fun linphoneChats(): Map<String, LinphoneChat> {
+        val json = secret("linphone_chats") ?: return emptyMap()
+        return try {
+            val o = org.json.JSONObject(json)
+            o.keys().asSequence().associateWith { k ->
+                o.getJSONObject(k).let { LinphoneChat(it.getString("id"), it.optString("number")) }
+            }
+        } catch (_: Exception) { emptyMap() }
+    }
+
+    @Synchronized
+    fun setLinphoneChat(key: String, chat: LinphoneChat) {
+        val o = org.json.JSONObject()
+        (linphoneChats() + (key to chat)).forEach { (k, c) ->
+            o.put(k, org.json.JSONObject().put("id", c.id).put("number", c.number))
+        }
+        prefs.edit().putString("linphone_chats", Crypto.encryptString(KeyStoreKey.get(appCtx), o.toString())).commit()
+    }
+
+    /** Encrypts Linphone's own files on this phone (its settings and chat history). */
+    @Synchronized
+    fun linphoneFileKey(): ByteArray {
+        val hex = secret("linphone_file_key") ?: run {
+            val k = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+            prefs.edit().putString("linphone_file_key", Crypto.encryptString(KeyStoreKey.get(appCtx), k)).commit()
+            k
+        }
+        return ByteArray(hex.length / 2) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+    }
 
     fun config(): Config? {
         val s = sender() ?: return null

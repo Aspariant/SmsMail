@@ -53,7 +53,12 @@ object WebHub : CallPeer, WsConnection.Listener {
 
     override fun onText(c: WsConnection, text: String) {
         val msg = try { JSONObject(text) } catch (_: Exception) { return }
-        when (msg.optString("t")) {
+        val t = msg.optString("t")
+        if ((t == "answer" || t == "dial") && LinphoneHub.isActive(app)) {
+            c.sendText(JSONObject().put("t", "callError").put("message", "Calls go through the Linphone app now").toString())
+            return
+        }
+        when (t) {
             "ping" -> c.sendText("""{"t":"pong"}""")
             "status" -> c.sendText(SimCalls.statusJson(app).toString())
             "answer" -> { owner = c; SimCalls.answer() }

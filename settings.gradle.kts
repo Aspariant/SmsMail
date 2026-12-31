@@ -10,6 +10,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Linphone publishes its library only here.
+        maven("https://download.linphone.org/maven_repository") {
+            content { includeGroup("org.linphone") }
+        }
     }
 }
 rootProject.name = "SmsMail"

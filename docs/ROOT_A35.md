@@ -9,6 +9,23 @@ It follows Magisk's official Samsung instructions
 (https://topjohnwu.github.io/Magisk/install.html#samsung-devices), with the
 A35-specific checks added. Written for model **SM-A356E** on One UI 7 / Android 15.
 
+## Check this before you root
+
+Rooting can't be undone completely, and **nobody has shown yet that call audio can be relayed this way on the A35**, in either direction. It needs support in the phone's audio driver, and at least one other Samsung (the Galaxy S10e) has none. These two checks need no root and change nothing:
+
+```bash
+adb shell "grep -il telephony /vendor/etc/audio_policy_configuration*.xml /vendor/etc/audio/*.xml"
+```
+
+```bash
+adb shell "grep -l g_call_forwarding_enable /vendor/lib64/hw/audio.primary*.so /vendor/lib/hw/audio.primary*.so"
+```
+
+- **The first lists a file:** good sign. The audio setup mentions a telephony device, which SmsMail can use.
+- **Only the second lists a file:** SmsMail can try Samsung's call forwarding setting. It's experimental.
+- **Neither lists a file:** don't root the A35 for this. Use the ESP32 bridge, or another phone as the SIM phone.
+- **"Permission denied":** the check couldn't tell you anything.
+
 ## Read this first: what you lose (permanent)
 
 - **Knox is tripped (0x1) the moment you unlock the bootloader.** Nothing undoes it, not even reflashing stock firmware or relocking.
@@ -134,10 +151,10 @@ The phone reboots. Agree to a factory reset if it asks. The first boot can take 
 
 1. Set up the phone, then install the Magisk app again. It asks for "additional setup". Accept, and it reboots.
 2. Magisk shows an installed version: you have root.
-3. Install SmsMail again, then add the system-app module from [PAIRED_ANDROID.md → System mode](PAIRED_ANDROID.md#system-mode-rooted-sim-phone-advanced). That gives SmsMail `CAPTURE_AUDIO_OUTPUT` and `CALL_AUDIO_INTERCEPTION`.
+3. Install SmsMail again, then use **Settings → Call audio with root → Install** and restart. See [PAIRED_ANDROID.md → Call audio with root](PAIRED_ANDROID.md#call-audio-with-root).
 4. Pair the phones again, then check call audio with `adb logcat -s SmsMailAudio`.
    - Caller's voice: should work.
-   - Your voice into the call: only works if the A35's audio hardware supports call audio injection. The log shows which mode was used.
+   - Your voice into the call: only works if the A35's audio driver has a way in. The log names the method (`route ... open`).
 
 ## If something goes wrong
 

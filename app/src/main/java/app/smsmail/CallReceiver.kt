@@ -53,6 +53,9 @@ class CallReceiver : BroadcastReceiver() {
             // Only process when the phone is ringing
             if (state != TelephonyManager.EXTRA_STATE_RINGING) return
 
+            // Linphone makes the iPhone ring for real. It asks for this alert itself if it can't (LinphoneHub.backup).
+            if (LinphoneHub.isActive(appContext) && LinphoneHub.isConnected) return
+
             if (!store.isCallAlertsEnabled()) return
 
             @Suppress("DEPRECATION")

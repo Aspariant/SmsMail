@@ -1,5 +1,7 @@
 # Calls on the iPhone
 
+> **For calls that ring on a locked iPhone, use [Linphone](IPHONE_LINPHONE.md) instead.** Once it is set up, calls go there and not to the page described here.
+
 In iPhone mode, the iPhone can answer, decline and make calls through the Android phone's SIM, with two-way audio. It works in Safari: there is no iOS app to install.
 
 The Android phone serves a page called **SIM Phone** over HTTPS on the local network. While that page is open on the iPhone, calls to the SIM ring on it. You can answer, decline, mute, use the keypad during a call, or dial out. Audio travels between the two phones over Wi‑Fi (or the Android phone's hotspot).
@@ -30,7 +32,7 @@ You can compare the certificate's SHA‑256 fingerprint, printed on the setup pa
 - **The page has to be open.** iOS doesn't let a web page ring while Safari is closed, in the background, or the iPhone is locked. When the page can't ring, Bark's call notification (or the Shortcut's) still tells you about the call; tap it, or open SIM Phone, to answer while it is still ringing.
 - **Use a Safari tab** rather than a Home Screen web app. Home Screen web apps lose the microphone more easily when they go to the background ([WebKit bug 252465](https://bugs.webkit.org/show_bug.cgi?id=252465), [WebKit bug 185448](https://bugs.webkit.org/show_bug.cgi?id=185448)).
 - **One screen talks at a time.** If SIM Phone is open on two devices, the one that answered or dialled gets the audio. The other shows "Connected on another screen".
-- Answering from the iPhone needs Android 8 or newer on the SIM phone. Ending calls needs Android 9 or newer, or a phone that still allows the older hidden method.
+- Answering from the iPhone needs Android 8 or newer on the SIM phone (or root on Android 5–7). Ending calls needs Android 9 or newer, or a phone that still allows the older hidden method.
 
 ## Call audio
 
@@ -38,7 +40,7 @@ Android only lets apps reach phone-call audio in limited ways, so how the call s
 
 | Mode | What happens |
 |---|---|
-| **System** (SmsMail installed as a privileged system app, rooted phones) | Call audio is captured and played directly. Best quality. See [ROOT_A35.md](ROOT_A35.md). |
+| **System** (rooted phones, **Call audio with root** on) | Call audio is captured and played directly. The clearest, on phones that support it. See [PAIRED_ANDROID.md](PAIRED_ANDROID.md#call-audio-with-root). |
 | **Speaker** (Accessibility → SmsMail call audio on) | The call goes on the Android phone's speaker. Its microphone picks up the caller, and its speaker plays your voice. Keep the phone out of a closed bag. |
 | **Off** | Calls ring on the iPhone and you can answer and hang up there, but you talk on the Android phone. |
 
