@@ -4,16 +4,16 @@
 
 ---
 
-## Two Android phones (new)
+## Two Android phones
 
-If the phone you carry is also an Android, install SmsMail on both. The phone you carry then gets a **Messages** screen (read and reply to the SIM phone's texts) and a **Phone** screen: calls to the SIM ring on it, and you can answer, decline or dial out through the SIM. They work over the same Wi-Fi or the SIM phone's hotspot, and reconnect by themselves when the network changes. Android limits how apps reach call audio, so read the **Call audio** section first: [docs/PAIRED_ANDROID.md](docs/PAIRED_ANDROID.md).
+If the phone you carry is also an Android, install SmsMail on both. The phone you carry then gets a **Messages** screen (read and reply to the SIM phone's texts) and a **Phone** screen: calls to the SIM ring on it, and you can answer, decline or dial out through the SIM. They work over the same Wi-Fi or the SIM phone's hotspot, and reconnect by themselves when the network changes. Android limits how apps reach call audio, so read the **Call audio** section first: [docs/PAIRED_ANDROID.md](docs/PAIRED_ANDROID.md). To talk from the phone you carry, use root on the SIM phone, an [ESP32 call bridge](bridge-firmware/README.md) (no root), or the SIM phone's speakerphone.
 
 ## Two ways to forward to an iPhone or a mailbox
 
 | | **iPhone** (Recommended) | **Email** |
 |---|---|---|
-| Speed | Instant push notifications (Bark) | Depends on the mail server |
-| Accounts / passwords | None | Gmail or iCloud app-specific password |
+| Speed | Instant: real calls and chats (Linphone), or push notifications (Bark) | Depends on the mail server |
+| Accounts / passwords | None for Bark; two free linphone.org accounts for Linphone | Gmail or iCloud app-specific password |
 | Where it works | Anywhere both phones have internet. The one-time setup needs the same Wi‑Fi or the Android phone's hotspot | Anywhere with internet |
 | Receiver | iPhone (the free [Bark](https://apps.apple.com/app/id1403753865) app; an iPhone Shortcut as backup) | Any mailbox |
 
@@ -32,6 +32,11 @@ Pick the method in **Settings → Delivery method**. You can switch at any time;
 ---
 
 ## iPhone (Recommended)
+
+There are two ways to use it, and they work together:
+
+- **Linphone: calls and texts in one app.** The free [Linphone](https://apps.apple.com/app/linphone/id360065638) app rings for calls to your SIM like any other call, even with the iPhone locked, and gives every contact a chat you can answer in. Needs Android 6+ on the SIM phone and two free linphone.org accounts. Set it up with **[docs/IPHONE_LINPHONE.md](docs/IPHONE_LINPHONE.md)**.
+- **Bark: notifications only**, described below. No accounts, works from Android 4.1, and takes over when Linphone isn't connected.
 
 Texts and call alerts appear on the iPhone as notifications from **[Bark](https://github.com/Finb/Bark)**, a free, open-source notification app on the App Store. SmsMail acts as Bark's server: Bark registers the iPhone with the Android phone over Wi‑Fi once, and after that SmsMail sends each text or call straight to Apple's push service. Notifications arrive like any app's: on the lock screen, while the iPhone is on another network, and without anything left running. Their content is end-to-end encrypted (AES-256-GCM) with a key only SmsMail and Bark know.
 
@@ -56,7 +61,7 @@ Put both phones on the same Wi‑Fi (or join the Android phone's hotspot), then 
 5. Optional, for calls: section **2. Calls on this iPhone** on the same page.
 6. Optional backup: section **3. iPhone Shortcut**.
 
-More detail is in [docs/IPHONE_BARK.md](docs/IPHONE_BARK.md), [docs/IPHONE_CALLS.md](docs/IPHONE_CALLS.md) and [docs/IPHONE_SHORTCUT.md](docs/IPHONE_SHORTCUT.md).
+More detail is in [docs/IPHONE_LINPHONE.md](docs/IPHONE_LINPHONE.md), [docs/IPHONE_BARK.md](docs/IPHONE_BARK.md), [docs/IPHONE_CALLS.md](docs/IPHONE_CALLS.md) and [docs/IPHONE_SHORTCUT.md](docs/IPHONE_SHORTCUT.md).
 
 ### Good to know
 
@@ -111,7 +116,7 @@ Apple requires **Two-Factor Authentication** to be enabled on your Apple Account
 
 ## Setup & Usage
 
-1. Install `app-debug.apk` (from **Releases** or built with `./gradlew :app:assembleDebug`) and open **SmsMail**.
+1. Install `smsmail.apk` (from [**Releases**](https://github.com/Aspariant/SmsMail/releases/) or build with `./gradlew :app:assembleDebug`) and open **SmsMail**.
 2. Open **Settings**, pick a **Delivery method** (LAN is recommended), choose your **Theme**, and toggle **Receive incoming call notifications** if desired.
 3. Grant **SMS** and **Call** permissions, configure battery optimization exemption, and tap **SAVE SETTINGS**.
 4. Tap **SEND TEST MESSAGE** and **REFRESH STATUS** to verify delivery and confirm the queue returns to `0`.

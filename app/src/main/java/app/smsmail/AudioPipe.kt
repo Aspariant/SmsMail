@@ -11,9 +11,43 @@ import android.util.Log
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
+/** Where an [AudioPipe] gets sound from: this phone's recorder, or the root helper (RootPipe). */
+interface PcmSource {
+    fun start()
+    /** Waits for sound; the number of bytes read, or 0 or less if there was none. */
+    fun read(buf: ByteArray, offset: Int, size: Int): Int
+    fun stop()
+}
+
+/** Where an [AudioPipe] plays sound. */
+interface PcmSink {
+    fun start()
+    /** Waits until there is room, which is what keeps an [AudioPipe] in time. */
+    fun write(buf: ByteArray, offset: Int, size: Int)
+    fun stop()
+}
+
+private class RecordSource(private val r: AudioRecord) : PcmSource {
+    override fun start() = r.startRecording()
+    override fun read(buf: ByteArray, offset: Int, size: Int) = r.read(buf, offset, size)
+    override fun stop() {
+        try { r.stop() } catch (_: Exception) { }
+        try { r.release() } catch (_: Exception) { }
+    }
+}
+
+private class TrackSink(private val t: AudioTrack) : PcmSink {
+    override fun start() = t.play()
+    override fun write(buf: ByteArray, offset: Int, size: Int) { t.write(buf, offset, size) }
+    override fun stop() {
+        try { t.stop() } catch (_: Exception) { }
+        try { t.release() } catch (_: Exception) { }
+    }
+}
+
 /**
- * Two-way voice: reads 20 ms PCM frames from [record] and hands them to
- * [onFrame]; plays frames given to [play] on [track].
+ * Two-way voice: reads 20 ms PCM frames from [source] and hands them to
+ * [onFrame]; plays frames given to [play] on [sink].
  *
  * Format everywhere: 16 kHz, mono, 16-bit little-endian PCM (640 bytes per
  * frame, 256 kbit/s: nothing for a local network, and no codec library).
@@ -25,11 +59,14 @@ import java.util.concurrent.TimeUnit
  * quiet calls up (automatic gain with a soft limiter).
  */
 class AudioPipe(
-    private val record: AudioRecord,
-    private val track: AudioTrack,
+    private val source: PcmSource,
+    private val sink: PcmSink,
     private val onFrame: (ByteArray) -> Unit,
     private val boost: Boolean = false
 ) {
+    constructor(record: AudioRecord, track: AudioTrack, onFrame: (ByteArray) -> Unit, boost: Boolean = false) :
+        this(RecordSource(record), TrackSink(track), onFrame, boost)
+
     companion object {
         const val RATE = 16000
         const val FRAME_BYTES = RATE / 50 * 2 // 20 ms
@@ -81,23 +118,51 @@ class AudioPipe(
         @SuppressLint("MissingPermission")
         fun newRecord(source: Int): AudioRecord? = try {
             val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val r = AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(min, FRAME_BYTES * 8))
+            val size = maxOf(min, FRAME_BYTES * 8)
+            val r = try {
+                AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
+            } catch (e: IllegalArgumentException) {
+                if (Build.VERSION.SDK_INT in 26..27) Record26.create(source, size) else throw e
+            }
             if (r.state == AudioRecord.STATE_INITIALIZED) r else { r.release(); null }
         } catch (_: Exception) {
             null
         }
 
+        /**
+         * Android 8 refuses the call sources (VOICE_DOWNLINK...) in the public
+         * constructor even to system apps; the hidden one takes them.
+         */
+        @android.annotation.TargetApi(26)
+        private object Record26 {
+            @SuppressLint("SoonBlockedPrivateApi", "PrivateApi", "DiscouragedPrivateApi")
+            fun create(source: Int, size: Int): AudioRecord {
+                val attrs = AudioAttributes.Builder().build()
+                AudioAttributes::class.java.getDeclaredField("mSource").apply { isAccessible = true; setInt(attrs, source) }
+                val fmt = AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
+                val int = Int::class.javaPrimitiveType
+                return AudioRecord::class.java
+                    .getDeclaredConstructor(AudioAttributes::class.java, AudioFormat::class.java, int, int)
+                    .apply { isAccessible = true }.newInstance(attrs, fmt, size, 0)
+            }
+        }
+
         /** AudioTrack for voice (earpiece/speaker as the phone routes calls). */
-        fun newVoiceTrack(): AudioTrack? = try {
+        fun newVoiceTrack(): AudioTrack? = newTrack(media = false)
+
+        /** AudioTrack that counts as media, for the root route that needs it (RootAudio). */
+        fun newMediaTrack(): AudioTrack? = newTrack(media = true)
+
+        private fun newTrack(media: Boolean): AudioTrack? = try {
             val min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val size = maxOf(min, FRAME_BYTES * 4)
             val t = if (Build.VERSION.SDK_INT >= 23) {
                 AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .setUsage(if (media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setContentType(if (media) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
                     .setAudioFormat(
@@ -112,7 +177,7 @@ class AudioPipe(
                     .build()
             } else {
                 @Suppress("DEPRECATION")
-                AudioTrack(AudioManager.STREAM_VOICE_CALL, RATE, AudioFormat.CHANNEL_OUT_MONO,
+                AudioTrack(if (media) AudioManager.STREAM_MUSIC else AudioManager.STREAM_VOICE_CALL, RATE, AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, size, AudioTrack.MODE_STREAM)
             }
             if (t.state == AudioTrack.STATE_INITIALIZED) t else { t.release(); null }
@@ -197,21 +262,19 @@ class AudioPipe(
         playThread?.interrupt()
         try { recThread?.join(500) } catch (_: InterruptedException) { }
         try { playThread?.join(500) } catch (_: InterruptedException) { }
-        try { record.stop() } catch (_: Exception) { }
-        try { record.release() } catch (_: Exception) { }
-        try { track.stop() } catch (_: Exception) { }
-        try { track.release() } catch (_: Exception) { }
+        source.stop()
+        sink.stop()
     }
 
     private fun recordLoop() {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
         try {
-            record.startRecording()
+            source.start()
             while (running) {
                 val buf = ByteArray(FRAME_BYTES)
                 var got = 0
                 while (got < FRAME_BYTES && running) {
-                    val r = record.read(buf, got, FRAME_BYTES - got)
+                    val r = source.read(buf, got, FRAME_BYTES - got)
                     if (r <= 0) { Thread.sleep(5); continue }
                     got += r
                 }
@@ -240,7 +303,7 @@ class AudioPipe(
     private fun playLoop() {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
         try {
-            track.play()
+            sink.start()
             var buffering = true
             var last: ByteArray? = null
             var gapRun = 0
@@ -248,7 +311,7 @@ class AudioPipe(
             while (running) {
                 if (buffering) {
                     if (playQ.size >= target) buffering = false
-                    else { track.write(SILENCE, 0, FRAME_BYTES); continue } // blocks ~20 ms: keeps time
+                    else { sink.write(SILENCE, 0, FRAME_BYTES); continue } // blocks ~20 ms: keeps time
                 }
                 val f = playQ.poll()
                 if (f == null) {
@@ -268,7 +331,7 @@ class AudioPipe(
                 val r = rms(f)
                 levelIn = (levelIn * 7 + r) / 8
                 val out = if (boost) level(f, r) else f
-                track.write(out, 0, out.size)
+                sink.write(out, 0, out.size)
                 playFrames++; totalPlayed++
                 playPeak = maxOf(playPeak, rms(out))
                 val now = System.currentTimeMillis()
@@ -283,7 +346,7 @@ class AudioPipe(
     private fun writeFilled(last: ByteArray?, n: Int) {
         concealedNow++; totalConcealed++
         val f = if (last != null && n < 2) scaled(last, if (n == 0) 0.6f else 0.3f) else SILENCE
-        track.write(f, 0, FRAME_BYTES)
+        sink.write(f, 0, FRAME_BYTES)
     }
 
     private fun scaled(f: ByteArray, g: Float): ByteArray {

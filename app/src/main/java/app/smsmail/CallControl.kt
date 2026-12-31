@@ -15,7 +15,7 @@ import android.telephony.TelephonyManager
 /**
  * Controls the SIM phone's real (cellular) calls on behalf of the receiver.
  *
- *  - Answer: Android 8+ (ANSWER_PHONE_CALLS).
+ *  - Answer: Android 8+ (ANSWER_PHONE_CALLS), or Android 5+ with root (RootSetup, RootPipe).
  *  - Hang up / decline: Android 9+ (ANSWER_PHONE_CALLS); older versions use a
  *    hidden telephony method that works on most phones.
  *  - Place a call: every version (CALL_PHONE).
@@ -23,16 +23,32 @@ import android.telephony.TelephonyManager
  */
 object CallControl {
 
-    fun canAnswer(ctx: Context) = Build.VERSION.SDK_INT >= 26 &&
+    fun canAnswer(ctx: Context) = canAnswerAsSystem(ctx) || canAnswerAsRoot(ctx) || Build.VERSION.SDK_INT >= 26 &&
         Compat.hasPermission(ctx, Manifest.permission.ANSWER_PHONE_CALLS)
+
+    private fun canAnswerAsRoot(ctx: Context) = Build.VERSION.SDK_INT < 26 && RootPipe.isOn(ctx)
+
+    /** Before Android 8 the same call existed, but only for system apps. */
+    private fun canAnswerAsSystem(ctx: Context) = Build.VERSION.SDK_INT in 21..25 &&
+        Compat.hasPermission(ctx, "android.permission.MODIFY_PHONE_STATE")
+
+    /** Why this phone can't answer whatever its permissions, for the settings screens; "" if it can. */
+    fun answerLimit(ctx: Context): String = when {
+        Build.VERSION.SDK_INT >= 26 || canAnswerAsSystem(ctx) || canAnswerAsRoot(ctx) -> ""
+        Build.VERSION.SDK_INT >= 21 -> "\nAnswering from the other phone needs Android 8+, or root call audio on this phone."
+        else -> "\nAndroid 8+ is needed to answer calls from the other phone."
+    }
 
     fun canDial(ctx: Context) = Compat.hasPermission(ctx, Manifest.permission.CALL_PHONE)
 
     fun answer(ctx: Context): String? {
-        if (Build.VERSION.SDK_INT < 26) return "Answering remotely needs Android 8 or newer on the SIM phone"
-        if (!canAnswer(ctx)) return "The SIM phone has no permission to answer calls"
+        if (!canAnswer(ctx)) {
+            return if (Build.VERSION.SDK_INT < 26) "Answering remotely needs Android 8 or newer (or root) on the SIM phone"
+            else "The SIM phone has no permission to answer calls"
+        }
+        if (Build.VERSION.SDK_INT < 26 && !canAnswerAsSystem(ctx)) return RootPipe.answer()
         return try {
-            Telecom26.answer(ctx); null
+            TelecomAnswer.answer(ctx); null
         } catch (e: Exception) {
             "Could not answer: ${e.javaClass.simpleName}"
         }
@@ -99,8 +115,8 @@ object CallControl {
         }
     }
 
-    @TargetApi(26)
-    private object Telecom26 {
+    @TargetApi(26) // public since 26, there since 21
+    private object TelecomAnswer {
         @SuppressLint("MissingPermission")
         fun answer(ctx: Context) {
             (ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).acceptRingingCall()

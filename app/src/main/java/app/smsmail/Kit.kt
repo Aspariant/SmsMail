@@ -284,7 +284,11 @@ class Kit private constructor(val a: Activity, val p: Palette) {
 
     // ---------------------------------------------------------------- motion
 
-    /** Children fade and rise into place one after another, the first time a screen shows. */
+    /**
+     * Children fade and rise into place one after another, the first time a screen shows.
+     * Without withLayer(): a child taller than the graphics chip's largest texture (2048 px
+     * on some old phones) would crash the app. Android uses a layer by itself where one fits.
+     */
     fun enter(container: ViewGroup, step: Long = 40L) {
         var i = 0
         for (c in 0 until container.childCount) {
@@ -296,7 +300,6 @@ class Kit private constructor(val a: Activity, val p: Palette) {
                 .setStartDelay(Math.min(i, 8) * step)
                 .setDuration(Motion.LONG + 100)
                 .setInterpolator(Motion.enter)
-                .withLayer()
                 .start()
             i++
         }

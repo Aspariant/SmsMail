@@ -2,14 +2,10 @@ package app.smsmail
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
-import android.annotation.TargetApi
 import android.content.ComponentName
 import android.content.Context
 import android.media.AudioDeviceInfo
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioRecord
-import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Build
 import android.provider.Settings
@@ -23,10 +19,11 @@ import android.view.accessibility.AccessibilityEvent
  * Android does not let ordinary apps hear or speak into a phone call, so how
  * much works depends on what the SIM phone allows:
  *
- *  - "system": SmsMail is installed as a privileged system app (root / Magisk
- *    module, see docs/PAIRED_ANDROID.md). It reads the call's downlink directly
- *    and, where the phone supports it, writes the receiver's voice straight
- *    into the call. Clear audio, no speaker needed.
+ *  - "system": the SIM phone is rooted and SmsMail is a privileged system app
+ *    (RootSetup). It reads the caller straight from the call and, where the
+ *    phone's audio driver has a way (RootAudio), plays the receiver's voice
+ *    straight into it. Clear audio, no speaker needed. On Broadcom phones root
+ *    access alone is enough (RootPipe).
  *  - "speaker": the SmsMail accessibility service is on (Android lets an
  *    accessibility service use the microphone during a call). The SIM phone
  *    switches the call to speakerphone, its microphone picks up the caller
@@ -35,6 +32,9 @@ import android.view.accessibility.AccessibilityEvent
  *    must not be muffled in a bag.
  *  - "none": calls can be rung, answered, declined, dialled and hung up from
  *    the receiver, but the conversation happens on the SIM phone.
+ *
+ * With the ESP32 call bridge (BridgeHub) none of this is used: the bridge
+ * carries the call as a Bluetooth headset would.
  */
 object CallBridge {
     const val MODE_SYSTEM = "system"
@@ -42,7 +42,7 @@ object CallBridge {
     const val MODE_NONE = "none"
 
     fun mode(ctx: Context): String = when {
-        hasSystemAudio(ctx) -> MODE_SYSTEM
+        RootPipe.isOn(ctx) || hasMic(ctx) && hasSystemAudio(ctx) -> MODE_SYSTEM
         hasMic(ctx) && BridgeAccessibility.isEnabled(ctx) -> MODE_SPEAKER
         else -> MODE_NONE
     }
@@ -54,26 +54,23 @@ object CallBridge {
             Compat.hasPermission(ctx, "android.permission.CALL_AUDIO_INTERCEPTION")
 
     /** Starts carrying audio for the active call; null if this phone can't. */
-    fun open(ctx: Context, onFrame: (ByteArray) -> Unit): AudioPipe? {
-        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        return when (mode(ctx)) {
-            MODE_SYSTEM -> openSystem(am, onFrame) ?: openSpeaker(ctx, onFrame)
-            MODE_SPEAKER -> openSpeaker(ctx, onFrame)
-            else -> null
-        }
+    fun open(ctx: Context, onFrame: (ByteArray) -> Unit): AudioPipe? = when (mode(ctx)) {
+        MODE_SYSTEM -> RootAudio.open(ctx, onFrame) ?: openSpeaker(ctx, onFrame)
+        MODE_SPEAKER -> openSpeaker(ctx, onFrame)
+        else -> null
     }
 
-    private fun openSystem(am: AudioManager, onFrame: (ByteArray) -> Unit): AudioPipe? {
-        // Android 13+: the purpose-built call audio interception API (hidden, system apps only).
-        if (Build.VERSION.SDK_INT >= 33) {
-            Intercept33.open(am, onFrame)?.let { return it }
+    /** How the call that is open now is carried (root may have fallen back to the speaker). */
+    fun openMode(): String = if (RootAudio.current != null) MODE_SYSTEM else MODE_SPEAKER
+
+    /** The mode in words, for the SIM phone's settings and status screens. */
+    fun describe(ctx: Context): String = when (mode(ctx)) {
+        MODE_SYSTEM -> RootAudio.expected(ctx).let {
+            if (it == RootAudio.Route.LISTEN_ONLY) "root: you hear the caller, but this phone has no known way to play your voice into the call"
+            else "root: direct call audio (${it.title})"
         }
-        val rec = AudioPipe.newRecord(MediaRecorder.AudioSource.VOICE_DOWNLINK) ?: return null
-        val track = AudioPipe.newVoiceTrack()
-        if (track == null) { rec.release(); return null }
-        // Route the receiver's voice into the call's uplink where the phone exposes it.
-        if (Build.VERSION.SDK_INT >= 23) Route23.toTelephony(am, track)
-        return AudioPipe(rec, track, onFrame).also { it.start() }
+        MODE_SPEAKER -> "speakerphone relay (accessibility on)"
+        else -> "off: calls ring and can be answered on the other phone, but you talk on this one"
     }
 
     private fun openSpeaker(ctx: Context, onFrame: (ByteArray) -> Unit): AudioPipe? {
@@ -89,7 +86,9 @@ object CallBridge {
     }
 
     /** Undoes what [open] changed on the SIM phone (speaker, volume). */
-    fun close(ctx: Context) = SpeakerCall.end(ctx)
+    fun close(ctx: Context) {
+        if (RootAudio.current != null) RootAudio.close(ctx) else SpeakerCall.end(ctx)
+    }
 
     const val TAG = "SmsMailAudio"
 
@@ -171,42 +170,6 @@ object CallBridge {
             try {
                 (ctx.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager).showInCallScreen(false)
             } catch (_: Exception) { }
-        }
-    }
-
-    @TargetApi(23)
-    private object Route23 {
-        fun toTelephony(am: AudioManager, track: AudioTrack) {
-            try {
-                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                    .firstOrNull { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
-                    ?.let { track.preferredDevice = it }
-            } catch (_: Exception) { }
-        }
-    }
-
-    /**
-     * AudioManager.getCallDownlinkExtractionAudioRecord / getCallUplinkInjectionAudioTrack
-     * (Android 13, @SystemApi, permission CALL_AUDIO_INTERCEPTION). Called by
-     * reflection; only works on phones whose audio hardware supports it.
-     */
-    @TargetApi(33)
-    private object Intercept33 {
-        fun open(am: AudioManager, onFrame: (ByteArray) -> Unit): AudioPipe? = try {
-            val supported = am.javaClass.getMethod("isPstnCallAudioInterceptable").invoke(am) as Boolean
-            if (!supported) null else {
-                val inFmt = AudioFormat.Builder().setSampleRate(AudioPipe.RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
-                val outFmt = AudioFormat.Builder().setSampleRate(AudioPipe.RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
-                val rec = am.javaClass.getMethod("getCallDownlinkExtractionAudioRecord", AudioFormat::class.java)
-                    .invoke(am, inFmt) as AudioRecord
-                val track = am.javaClass.getMethod("getCallUplinkInjectionAudioTrack", AudioFormat::class.java)
-                    .invoke(am, outFmt) as AudioTrack
-                AudioPipe(rec, track, onFrame).also { it.start() }
-            }
-        } catch (_: Throwable) {
-            null
         }
     }
 }

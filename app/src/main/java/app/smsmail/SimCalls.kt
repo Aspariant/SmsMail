@@ -8,8 +8,8 @@ import java.util.concurrent.Executors
 
 /**
  * The phone that takes over the SIM phone's calls: the paired Android phone
- * (SenderHub) or an iPhone with the phone page open (WebHub). Both speak the
- * same JSON messages and carry the same audio frames (16 kHz mono PCM, 20 ms).
+ * (SenderHub), the Linphone app on an iPhone (LinphoneHub) or an iPhone with the
+ * phone page open (WebHub). All speak the same JSON messages and carry the same audio frames (16 kHz mono PCM, 20 ms).
  */
 interface CallPeer {
     val isConnected: Boolean
@@ -19,8 +19,8 @@ interface CallPeer {
 
 /**
  * The SIM's call, as seen through PHONE_STATE broadcasts, relayed to whichever
- * phone is in use: SenderHub in "Paired Android phone" mode, WebHub (the
- * iPhone's phone page) in "Local network → iPhone" mode.
+ * phone is in use: SenderHub in "Paired Android phone" mode; in "iPhone" mode
+ * LinphoneHub once Linphone is set up, otherwise WebHub (the phone page).
  *
  * Android only says IDLE / RINGING / OFFHOOK (no "remote party picked up" for
  * outgoing calls), so the other phone shows an outgoing call as connected once
@@ -29,6 +29,7 @@ interface CallPeer {
 object SimCalls {
     private lateinit var app: Context
     private val ctl = Executors.newSingleThreadExecutor()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     @Volatile private var state = TelephonyManager.EXTRA_STATE_IDLE
     private var number = ""
@@ -42,10 +43,16 @@ object SimCalls {
     @Volatile private var pipe: AudioPipe? = null
 
     fun init(ctx: Context) {
-        if (!::app.isInitialized) app = ctx.applicationContext
+        if (::app.isInitialized) return
+        app = ctx.applicationContext
+        ctl.execute { RootAudio.recover(app) }
     }
 
-    private val peer: CallPeer get() = if (Store(app).isPairSender()) SenderHub else WebHub
+    private val peer: CallPeer get() = when {
+        Store(app).isPairSender() -> SenderHub
+        LinphoneHub.isActive(app) -> LinphoneHub
+        else -> WebHub
+    }
 
     /** The SIM is ringing right now. */
     val isRinging: Boolean get() = state == TelephonyManager.EXTRA_STATE_RINGING
@@ -110,6 +117,9 @@ object SimCalls {
                 // Audio first, so "active" tells the other phone whether it can talk.
                 if (peerOwns) startAudio()
                 if (peerOwns) sendCall("active") else if (wasRinging) sendCall("elsewhere")
+                if (peerOwns && RootAudio.current == RootAudio.Route.LISTEN_ONLY) {
+                    error("You can hear the caller, but this SIM phone can't play your voice into the call")
+                }
             }
             TelephonyManager.EXTRA_STATE_IDLE -> {
                 if (state == TelephonyManager.EXTRA_STATE_IDLE) return
@@ -143,7 +153,7 @@ object SimCalls {
             .put("name", Contacts.nameFor(app, number) ?: "")
             .put("incoming", incoming)
             .put("since", since)
-            .put("audio", if (s == "active") (if (pipe != null) CallBridge.mode(app) else CallBridge.MODE_NONE)
+            .put("audio", if (s == "active") (if (pipe != null) CallBridge.openMode() else CallBridge.MODE_NONE)
                           else CallBridge.mode(app)))
     }
 
@@ -166,7 +176,20 @@ object SimCalls {
         CallControl.answer(app)?.let { err ->
             answerRequested = false
             error(err)
+            return@execute
         }
+        if (RootAudio.isMediaTek) answerAgain(8)
+    }
+
+    /** MediaTek modems ignore an answer in the first second or two of ringing, so repeat it. */
+    private fun answerAgain(left: Int) {
+        main.postDelayed({
+            ctl.execute {
+                if (state != TelephonyManager.EXTRA_STATE_RINGING || !answerRequested || left == 0) return@execute
+                CallControl.answer(app)
+                answerAgain(left - 1)
+            }
+        }, 400)
     }
 
     fun hangUp() = ctl.execute {
@@ -193,6 +216,12 @@ object SimCalls {
 
     fun audioFromPeer(pcm: ByteArray) {
         pipe?.play(pcm)
+    }
+
+    /** A keypad key pressed on the other phone during the call (LinphoneHub; the others send the tone as sound). */
+    fun key(k: Char) {
+        val p = pipe ?: return
+        if (k in "0123456789*#") AudioPipe.dtmf(k).forEach { p.play(it) }
     }
 
     /** The other phone left: the conversation can't continue there, so put it back on the SIM phone. */

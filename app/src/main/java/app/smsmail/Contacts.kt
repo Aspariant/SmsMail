@@ -32,6 +32,32 @@ object Contacts {
         }
     }
 
+    /** Phone numbers of contacts whose name contains [query], as name and number; one per number. */
+    fun find(ctx: Context, query: String, limit: Int = 8): List<Pair<String, String>> {
+        if (query.isBlank() || !Compat.hasPermission(ctx, Manifest.permission.READ_CONTACTS)) return emptyList()
+        return try {
+            val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(query.trim()))
+            val out = LinkedHashMap<String, Pair<String, String>>()
+            ctx.contentResolver.query(
+                uri,
+                arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+                null, null, null
+            )?.use { c ->
+                while (c.moveToNext() && out.size < limit) {
+                    val number = c.getString(1) ?: continue
+                    val key = LinphoneText.chatKey(number)
+                    if (key !in out) out[key] = (c.getString(0) ?: number) to number
+                }
+            }
+            // An exact name wins over longer names that contain it.
+            out.values.toList().let { all ->
+                all.filter { it.first.trim().equals(query.trim(), ignoreCase = true) }.ifEmpty { all }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     /**
      * Name and number of a phone number the user picked in the system contact
      * picker (Intent.ACTION_PICK on Phone.CONTENT_URI). The picker grants
